@@ -206,6 +206,44 @@
       });
     }
 
+    playBlowout() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      // Deep valve pop
+      const osc = this.ctx.createOscillator();
+      const oGain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(160, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.42);
+      oGain.gain.setValueAtTime(0.22, now);
+      oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      osc.connect(oGain);
+      oGain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.5);
+
+      // High-pressure steam hiss burst
+      const sr = this.ctx.sampleRate;
+      const buf = this.ctx.createBuffer(1, Math.floor(sr * 0.55), sr);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+      }
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buf;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(1400, now);
+      filt.frequency.exponentialRampToValueAtTime(520, now + 0.52);
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.16, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.54);
+      noise.connect(filt);
+      filt.connect(nGain);
+      nGain.connect(this.ctx.destination);
+      noise.start(now);
+    }
+
     playDamage() {
       if (this.muted || !this.ctx) return;
       const now = this.ctx.currentTime;
@@ -282,6 +320,8 @@
     iceSpawnTimer: 3.5,
     shake: 0,
     flashRed: 0,
+    blowoutFlash: 0,
+    blowouts: 0,
     toastTimer: 0,
     keys: {},
     dragGate: -1,
@@ -292,14 +332,15 @@
     ],
     activeRig: 1,
     rigs: [
-      { id: 0, label: 'RIG A', xNorm: 0.28, vx: 0, tilt: 0, bobOffset: 0.0, color: '#6fe3ff', wakeTimer: 0, steamTimer: 0.2, pressure: 48, targetPressure: 48, balanced: false },
-      { id: 1, label: 'RIG B', xNorm: 0.50, vx: 0, tilt: 0, bobOffset: 2.1, color: '#f5c15d', wakeTimer: 0, steamTimer: 0.6, pressure: 54, targetPressure: 54, balanced: false },
-      { id: 2, label: 'RIG C', xNorm: 0.72, vx: 0, tilt: 0, bobOffset: 4.2, color: '#58e19b', wakeTimer: 0, steamTimer: 1.0, pressure: 42, targetPressure: 42, balanced: false },
+      { id: 0, label: 'RIG A', xNorm: 0.28, vx: 0, tilt: 0, bobOffset: 0.0, color: '#6fe3ff', wakeTimer: 0, steamTimer: 0.2, pressure: 48, targetPressure: 48, balanced: false, blowoutTimer: 0, blowoutCooldown: 0 },
+      { id: 1, label: 'RIG B', xNorm: 0.50, vx: 0, tilt: 0, bobOffset: 2.1, color: '#f5c15d', wakeTimer: 0, steamTimer: 0.6, pressure: 54, targetPressure: 54, balanced: false, blowoutTimer: 0, blowoutCooldown: 0 },
+      { id: 2, label: 'RIG C', xNorm: 0.72, vx: 0, tilt: 0, bobOffset: 4.2, color: '#58e19b', wakeTimer: 0, steamTimer: 1.0, pressure: 42, targetPressure: 42, balanced: false, blowoutTimer: 0, blowoutCooldown: 0 },
     ],
     manifoldLinks: [
       { a: 0, b: 1, flow: 0, pulse: 0 },
       { a: 1, b: 2, flow: 0, pulse: 0 },
     ],
+    shockwaves: [],
     wakes: [],
     iceFloes: [],
     spray: [],
@@ -433,6 +474,9 @@
     state.iceSpawnTimer = 3.8;
     state.shake = 0;
     state.flashRed = 0;
+    state.blowoutFlash = 0;
+    state.blowouts = 0;
+    state.shockwaves = [];
     state.iceFloes = [];
     state.spray = [];
     state.floats = [];
@@ -464,6 +508,8 @@
       rig.pressure = rigStartP[i];
       rig.targetPressure = rigStartP[i];
       rig.balanced = false;
+      rig.blowoutTimer = 0;
+      rig.blowoutCooldown = 0;
     });
     state.manifoldLinks.forEach((link) => {
       link.flow = 0;
@@ -925,8 +971,9 @@
       }
 
       if (state.pressure >= 99.6) {
-        state.pressure = 78;
-        showToast('STRUCTURAL RELIEF! INTEGRITY DAMAGED', 2.2);
+        triggerBlowout(width * 0.5, getLayout().damTop + 28, 'DAM CREST', -1);
+        state.pressure = 76;
+        showToast('STRUCTURAL BLOWOUT! INTEGRITY DAMAGED', 2.4);
       } else {
         state.pressure = 24;
         showToast('RESERVOIR REFILL! INTEGRITY DAMAGED', 2.2);
@@ -1060,6 +1107,72 @@
       f.y -= 34 * dt;
       if (f.life <= 0) state.floats.splice(i, 1);
     }
+
+    for (let i = state.shockwaves.length - 1; i >= 0; i--) {
+      const sw = state.shockwaves[i];
+      sw.life -= dt;
+      sw.r += sw.speed * dt;
+      if (sw.life <= 0) state.shockwaves.splice(i, 1);
+    }
+
+    if (state.blowoutFlash > 0) {
+      state.blowoutFlash = Math.max(0, state.blowoutFlash - dt * 2.4);
+    }
+  }
+
+  function triggerBlowout(x, y, label, rigIndex = -1) {
+    state.blowouts += 1;
+    state.shake = Math.max(state.shake, rigIndex >= 0 ? 12 : 16);
+    state.flashRed = Math.max(state.flashRed, 0.72);
+    state.blowoutFlash = 0.65;
+    audio.playBlowout();
+
+    // Expanding shockwave rings
+    state.shockwaves.push({ x, y, r: 10, speed: 240, life: 0.65, maxLife: 0.65, color: '#ff9c42' });
+    state.shockwaves.push({ x, y, r: 4, speed: 170, life: 0.55, maxLife: 0.55, color: '#ff4f5e' });
+
+    // Steam geyser + flying sparks & mist burst
+    for (let i = 0; i < 28; i++) {
+      const isSpark = i % 3 === 0;
+      const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * (isSpark ? 1.55 : 0.85);
+      const speed = isSpark ? 120 + Math.random() * 210 : 80 + Math.random() * 185;
+      state.spray.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 6,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        size: isSpark ? 2.5 + Math.random() * 2.5 : 5 + Math.random() * 6,
+        life: isSpark ? 0.5 + Math.random() * 0.35 : 0.75 + Math.random() * 0.45,
+        maxLife: 1.2,
+        color: isSpark ? (i % 2 === 0 ? '#ffd073' : '#ff5f6d') : 'rgba(240, 249, 255, 0.9)',
+      });
+    }
+
+    addFloatText(x, y - 28, 'BLOWOUT!', '#ff4f5e');
+
+    if (rigIndex >= 0) {
+      const rig = state.rigs[rigIndex];
+      rig.blowoutTimer = 1.2;
+      rig.blowoutCooldown = 4.2;
+      rig.targetPressure = 52;
+      rig.pressure = Math.min(rig.pressure, 66);
+      rig.balanced = false;
+      state.score = Math.max(0, state.score - 120);
+      showToast(`PRESSURE BLOWOUT — ${label} VENTING!`, 2.2);
+
+      // Pressure blowdown ripples gently into connected neighbors
+      state.manifoldLinks.forEach((link) => {
+        if (link.a === rigIndex || link.b === rigIndex) {
+          const nIdx = link.a === rigIndex ? link.b : link.a;
+          const neighbor = state.rigs[nIdx];
+          if (neighbor) {
+            neighbor.targetPressure = Math.max(0, neighbor.targetPressure - 12);
+          }
+          link.flow = link.a === rigIndex ? -1 : 1;
+          link.pulse = 1.0;
+        }
+      });
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1170,6 +1283,7 @@
     drawGatesAndWaterfalls(L);
     drawTailrace(L);
     drawSprayParticles();
+    drawShockwaves();
     drawWeather();
     drawFloatingText();
     drawWarningVignette();
@@ -1676,6 +1790,29 @@
       // Slight gentle drift back toward reservoir equilibrium during emergency purge
       if (state.purgeTimer > 0) {
         r.targetPressure = Math.max(0, r.targetPressure - 18 * dt);
+      }
+
+      // Blowout cooldown & venting geyser plume
+      if (r.blowoutCooldown > 0) r.blowoutCooldown = Math.max(0, r.blowoutCooldown - dt);
+      if (r.blowoutTimer > 0) {
+        r.blowoutTimer = Math.max(0, r.blowoutTimer - dt);
+        if (state.spray.length < 340) {
+          state.spray.push({
+            x: width * r.xNorm - 18 + (Math.random() - 0.5) * 10,
+            y: L.waterLevelY - 40,
+            vx: (Math.random() - 0.5) * 55,
+            vy: -(120 + Math.random() * 110),
+            size: 4 + Math.random() * 5,
+            life: 0.45 + Math.random() * 0.25,
+            maxLife: 0.7,
+            color: 'rgba(240, 248, 255, 0.85)',
+          });
+        }
+      }
+
+      // Simulated blowout when a rig's own pressure hits critical over-limit (>= 96%)
+      if (r.pressure >= 96 && r.blowoutCooldown <= 0) {
+        triggerBlowout(width * r.xNorm - 18, L.waterLevelY - 36, r.label, r.id);
       }
 
       // Check U-tube column balance
@@ -2586,6 +2723,20 @@
     ctx.globalAlpha = 1;
   }
 
+  function drawShockwaves() {
+    for (const sw of state.shockwaves) {
+      const a = Math.max(0, sw.life / sw.maxLife);
+      ctx.save();
+      ctx.strokeStyle = sw.color;
+      ctx.globalAlpha = a * 0.85;
+      ctx.lineWidth = 2 + a * 3;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   function drawWeather() {
     const phase = PHASES[state.phaseIndex];
     const isRain = phase.rain > phase.snow;
@@ -2620,6 +2771,10 @@
   }
 
   function drawWarningVignette() {
+    if (state.blowoutFlash > 0.01) {
+      ctx.fillStyle = `rgba(255, 212, 165, ${state.blowoutFlash * 0.34})`;
+      ctx.fillRect(0, 0, width, height);
+    }
     if (state.flashRed <= 0.01) return;
     const vg = ctx.createRadialGradient(
       width / 2,
