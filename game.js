@@ -1,0 +1,1436 @@
+(() => {
+  'use strict';
+
+  // ---------------------------------------------------------------------------
+  // DOM References
+  // ---------------------------------------------------------------------------
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+
+  const hud = document.getElementById('hud');
+  const controls = document.getElementById('controls');
+  const startOverlay = document.getElementById('startOverlay');
+  const pauseOverlay = document.getElementById('pauseOverlay');
+  const gameOverOverlay = document.getElementById('gameOverOverlay');
+  const toastEl = document.getElementById('toast');
+
+  const startBtn = document.getElementById('startBtn');
+  const resumeBtn = document.getElementById('resumeBtn');
+  const restartPauseBtn = document.getElementById('restartPauseBtn');
+  const retryBtn = document.getElementById('retryBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const purgeBtn = document.getElementById('purgeBtn');
+
+  const hudPressure = document.getElementById('hudPressure');
+  const hudTrend = document.getElementById('hudTrend');
+  const pressureBar = document.getElementById('pressureBar');
+  const hudOutput = document.getElementById('hudOutput');
+  const hudTarget = document.getElementById('hudTarget');
+  const targetZone = document.getElementById('targetZone');
+  const outputBar = document.getElementById('outputBar');
+  const phaseBadge = document.getElementById('phaseBadge');
+  const hudScore = document.getElementById('hudScore');
+  const hudTime = document.getElementById('hudTime');
+  const integrityPips = Array.from(document.querySelectorAll('#integrityPips .pip'));
+
+  const startBest = document.getElementById('startBest');
+  const failTag = document.getElementById('failTag');
+  const failTitle = document.getElementById('failTitle');
+  const failDesc = document.getElementById('failDesc');
+  const finalScore = document.getElementById('finalScore');
+  const finalBest = document.getElementById('finalBest');
+  const finalTime = document.getElementById('finalTime');
+  const finalIce = document.getElementById('finalIce');
+
+  const purgeStatus = document.getElementById('purgeStatus');
+  const purgeFill = document.getElementById('purgeFill');
+
+  const gateSliders = [0, 1, 2].map((i) => document.getElementById(`gateSlider${i}`));
+  const gateVals = [0, 1, 2].map((i) => document.getElementById(`gateVal${i}`));
+  const gateStates = [0, 1, 2].map((i) => document.getElementById(`gateState${i}`));
+  const gatePanels = Array.from(document.querySelectorAll('.gate-panel'));
+
+  // ---------------------------------------------------------------------------
+  // Constants & Tuning
+  // ---------------------------------------------------------------------------
+  const BEST_KEY = 'fjord_pressure_control_best_v1';
+  const GATE_CONFIG = [
+    { name: 'WEST SLUICE', bleed: 0.24, power: 0.22, color: '#6fe3ff', xNorm: 0.28 },
+    { name: 'CORE TURBINE', bleed: 0.18, power: 0.62, color: '#f5c15d', xNorm: 0.50 },
+    { name: 'EAST SPILLWAY', bleed: 0.42, power: 0.11, color: '#58e19b', xNorm: 0.72 },
+  ];
+
+  const PHASES = [
+    { name: 'CALM MELT', minInflow: 14, maxInflow: 21, rain: 0.05, snow: 0.35, targetMin: 36, targetMax: 58, iceRate: 0.14 },
+    { name: 'RAIN SQUALL', minInflow: 20, maxInflow: 29, rain: 0.65, snow: 0.1, targetMin: 46, targetMax: 72, iceRate: 0.2 },
+    { name: 'GLACIAL SURGE', minInflow: 26, maxInflow: 36, rain: 0.3, snow: 0.55, targetMin: 55, targetMax: 84, iceRate: 0.28 },
+    { name: 'ICE JAM', minInflow: 22, maxInflow: 32, rain: 0.2, snow: 0.8, targetMin: 44, targetMax: 78, iceRate: 0.48 },
+    { name: 'STORM PEAK', minInflow: 30, maxInflow: 43, rain: 0.95, snow: 0.3, targetMin: 58, targetMax: 92, iceRate: 0.32 },
+  ];
+
+  const PURGE_DURATION = 1.6;
+  const PURGE_COOLDOWN = 9.0;
+  const PHASE_DURATION = 22;
+
+  // ---------------------------------------------------------------------------
+  // Procedural Web Audio Engine
+  // ---------------------------------------------------------------------------
+  class SoundEngine {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+      this.waterGain = null;
+      this.waterFilter = null;
+      this.alarmTimer = 0;
+    }
+
+    unlock() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        this.ctx = new AudioCtx();
+        this.setupAmbient();
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+
+    setupAmbient() {
+      const sampleRate = this.ctx.sampleRate;
+      const length = sampleRate * 2;
+      const buffer = this.ctx.createBuffer(1, length, sampleRate);
+      const data = buffer.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        data[i] = (lastOut + 0.04 * white) / 1.04;
+        lastOut = data[i];
+        data[i] *= 2.5;
+      }
+
+      const source = this.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+
+      this.waterFilter = this.ctx.createBiquadFilter();
+      this.waterFilter.type = 'lowpass';
+      this.waterFilter.frequency.value = 340;
+
+      this.waterGain = this.ctx.createGain();
+      this.waterGain.gain.value = 0.0;
+
+      source.connect(this.waterFilter);
+      this.waterFilter.connect(this.waterGain);
+      this.waterGain.connect(this.ctx.destination);
+      source.start();
+    }
+
+    updateAmbient(flowNorm, purging, active) {
+      if (!this.ctx || !this.waterGain) return;
+      const now = this.ctx.currentTime;
+      const targetVol = this.muted || !active ? 0 : Math.min(0.24, 0.03 + flowNorm * 0.14 + (purging ? 0.09 : 0));
+      const targetFreq = 240 + flowNorm * 680 + (purging ? 520 : 0);
+      this.waterGain.gain.setTargetAtTime(targetVol, now, 0.12);
+      this.waterFilter.frequency.setTargetAtTime(targetFreq, now, 0.12);
+    }
+
+    playClick(pitch = 1) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(160 * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(80 * pitch, now + 0.06);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
+
+    playIceBreak() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      [980, 1460, 2120].forEach((freq, idx) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = idx === 0 ? 'sine' : 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.02);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.62, now + 0.18 + idx * 0.03);
+        gain.gain.setValueAtTime(0.065, now + idx * 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22 + idx * 0.03);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now + idx * 0.02);
+        osc.stop(now + 0.25 + idx * 0.03);
+      });
+    }
+
+    playPurge() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(55, now + 0.75);
+      gain.gain.setValueAtTime(0.09, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.82);
+    }
+
+    playDamage() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(110, now);
+      osc.frequency.linearRampToValueAtTime(42, now + 0.35);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.42);
+    }
+
+    tickAlarm(dt, active) {
+      if (!active || this.muted || !this.ctx) {
+        this.alarmTimer = 0;
+        return;
+      }
+      this.alarmTimer -= dt;
+      if (this.alarmTimer <= 0) {
+        this.alarmTimer = 0.72;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(640, now);
+        osc.frequency.setValueAtTime(520, now + 0.14);
+        gain.gain.setValueAtTime(0.06, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.3);
+      }
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      return this.muted;
+    }
+  }
+
+  const audio = new SoundEngine();
+
+  // ---------------------------------------------------------------------------
+  // Game State
+  // ---------------------------------------------------------------------------
+  let width = 1280;
+  let height = 720;
+  let dpr = 1;
+
+  const state = {
+    mode: 'title', // 'title' | 'playing' | 'paused' | 'gameover'
+    time: 0,
+    elapsed: 0,
+    score: 0,
+    best: parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0,
+    pressure: 50,
+    pressureVel: 0,
+    output: 32,
+    targetOutput: 46,
+    nextTargetTimer: 6,
+    phaseIndex: 0,
+    phaseTimer: PHASE_DURATION,
+    inflow: 18,
+    integrity: 3,
+    graceTimer: 0,
+    purgeTimer: 0,
+    purgeCooldown: 0,
+    iceCleared: 0,
+    iceSpawnTimer: 3.5,
+    shake: 0,
+    flashRed: 0,
+    toastTimer: 0,
+    keys: {},
+    dragGate: -1,
+    gates: [
+      { opening: 30, target: 30, jammed: false, flow: 0.3 },
+      { opening: 40, target: 40, jammed: false, flow: 0.4 },
+      { opening: 20, target: 20, jammed: false, flow: 0.2 },
+    ],
+    iceFloes: [],
+    spray: [],
+    weather: [],
+    floats: [],
+    stars: [],
+  };
+
+  startBest.textContent = String(state.best);
+
+  // ---------------------------------------------------------------------------
+  // Responsive Sizing
+  // ---------------------------------------------------------------------------
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    if (state.stars.length === 0) {
+      for (let i = 0; i < 64; i++) {
+        state.stars.push({
+          x: Math.random(),
+          y: Math.random() * 0.42,
+          r: 0.6 + Math.random() * 1.4,
+          twinkle: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+    if (state.weather.length === 0) {
+      for (let i = 0; i < 120; i++) {
+        state.weather.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          speed: 0.5 + Math.random() * 1.2,
+          size: 1 + Math.random() * 2.2,
+        });
+      }
+    }
+  }
+
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Compute key world coordinates dynamically from viewport
+  function getLayout() {
+    const damTop = height * 0.40;
+    const damBottom = height * 0.74;
+    const damLeft = width * 0.14;
+    const damRight = width * 0.86;
+    const damW = damRight - damLeft;
+    const waterMinY = damTop + (damBottom - damTop) * 0.28;
+    const waterMaxY = damTop - 16;
+    const waterLevelY = waterMinY - (state.pressure / 100) * (waterMinY - waterMaxY);
+    const gateW = Math.max(46, Math.min(92, damW * 0.095));
+    const gateH = Math.max(58, (damBottom - damTop) * 0.42);
+    const gateY = damTop + (damBottom - damTop) * 0.34;
+    const tailraceY = damBottom + (height - damBottom) * 0.08;
+
+    return { damTop, damBottom, damLeft, damRight, damW, waterLevelY, gateW, gateH, gateY, tailraceY };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers & Notifications
+  // ---------------------------------------------------------------------------
+  function showToast(msg, duration = 2.0) {
+    toastEl.textContent = msg;
+    toastEl.classList.remove('hidden');
+    state.toastTimer = duration;
+  }
+
+  function addFloatText(x, y, text, color = '#fff') {
+    state.floats.push({ x, y, text, color, life: 1.0, maxLife: 1.0 });
+  }
+
+  function formatTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function setGateTarget(index, value, fromSlider = false) {
+    const gate = state.gates[index];
+    if (!gate) return;
+    if (gate.jammed) {
+      if (fromSlider) gateSliders[index].value = String(Math.round(gate.target));
+      return;
+    }
+    const clamped = Math.max(0, Math.min(100, value));
+    if (Math.abs(clamped - gate.target) >= 0.5 && fromSlider) {
+      audio.playClick(0.85 + index * 0.14);
+    }
+    gate.target = clamped;
+    if (!fromSlider) {
+      gateSliders[index].value = String(Math.round(clamped));
+    }
+  }
+
+  function triggerPurge() {
+    if (state.mode !== 'playing') return;
+    if (state.purgeCooldown > 0 || state.purgeTimer > 0) return;
+    audio.unlock();
+    state.purgeTimer = PURGE_DURATION;
+    state.purgeCooldown = PURGE_COOLDOWN;
+    state.shake = Math.max(state.shake, 10);
+    audio.playPurge();
+    showToast('EMERGENCY PURGE ENGAGED', 1.6);
+    addFloatText(width * 0.5, height * 0.34, '−PRESSURE PURGE', '#ff9c42');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Game Lifecycle
+  // ---------------------------------------------------------------------------
+  function resetGame() {
+    state.elapsed = 0;
+    state.score = 0;
+    state.pressure = 50;
+    state.pressureVel = 0;
+    state.phaseIndex = 0;
+    state.phaseTimer = PHASE_DURATION;
+    state.inflow = 17;
+    state.targetOutput = 46;
+    state.nextTargetTimer = 7;
+    state.integrity = 3;
+    state.graceTimer = 0;
+    state.purgeTimer = 0;
+    state.purgeCooldown = 0;
+    state.iceCleared = 0;
+    state.iceSpawnTimer = 3.8;
+    state.shake = 0;
+    state.flashRed = 0;
+    state.iceFloes = [];
+    state.spray = [];
+    state.floats = [];
+    state.dragGate = -1;
+
+    const starts = [30, 40, 20];
+    state.gates.forEach((g, i) => {
+      g.opening = starts[i];
+      g.target = starts[i];
+      g.flow = starts[i] / 100;
+      g.jammed = false;
+      gateSliders[i].value = String(starts[i]);
+      gateSliders[i].disabled = false;
+      gatePanels[i].classList.remove('jammed');
+      gateStates[i].textContent = 'OK';
+      gateStates[i].classList.remove('jammed');
+    });
+
+    syncHUD();
+  }
+
+  function startGame() {
+    audio.unlock();
+    resetGame();
+    state.mode = 'playing';
+    startOverlay.classList.add('hidden');
+    pauseOverlay.classList.add('hidden');
+    gameOverOverlay.classList.add('hidden');
+    hud.classList.remove('hidden');
+    controls.classList.remove('hidden');
+    showToast('CALM MELT · MATCH TARGET MW', 2.2);
+  }
+
+  function togglePause() {
+    if (state.mode === 'playing') {
+      state.mode = 'paused';
+      pauseOverlay.classList.remove('hidden');
+      audio.updateAmbient(0, false, false);
+    } else if (state.mode === 'paused') {
+      state.mode = 'playing';
+      pauseOverlay.classList.add('hidden');
+    }
+  }
+
+  function endGame(reason) {
+    state.mode = 'gameover';
+    audio.updateAmbient(0, false, false);
+    audio.playDamage();
+    hud.classList.add('hidden');
+    controls.classList.add('hidden');
+    pauseOverlay.classList.add('hidden');
+    gameOverOverlay.classList.remove('hidden');
+
+    const roundedScore = Math.floor(state.score);
+    if (roundedScore > state.best) {
+      state.best = roundedScore;
+      localStorage.setItem(BEST_KEY, String(state.best));
+    }
+
+    if (reason === 'high') {
+      failTag.textContent = 'DAM BREACH';
+      failTitle.textContent = 'Over-Pressure Failure';
+      failDesc.textContent = 'The glacial reservoir exceeded structural containment.';
+    } else {
+      failTag.textContent = 'GRID COLLAPSE';
+      failTitle.textContent = 'Turbine Dry-Out';
+      failDesc.textContent = 'Reservoir pressure dropped too low to drive the fjord turbines.';
+    }
+
+    finalScore.textContent = roundedScore.toLocaleString();
+    finalBest.textContent = state.best.toLocaleString();
+    startBest.textContent = state.best.toLocaleString();
+    finalTime.textContent = formatTime(state.elapsed);
+    finalIce.textContent = String(state.iceCleared);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Event Listeners
+  // ---------------------------------------------------------------------------
+  startBtn.addEventListener('click', startGame);
+  retryBtn.addEventListener('click', startGame);
+  resumeBtn.addEventListener('click', togglePause);
+  restartPauseBtn.addEventListener('click', startGame);
+  pauseBtn.addEventListener('click', togglePause);
+  purgeBtn.addEventListener('click', triggerPurge);
+
+  muteBtn.addEventListener('click', () => {
+    audio.unlock();
+    const muted = audio.toggleMute();
+    muteBtn.textContent = muted ? '🔇' : '🔊';
+  });
+
+  gateSliders.forEach((slider, i) => {
+    slider.addEventListener('input', (e) => {
+      audio.unlock();
+      setGateTarget(i, parseFloat(e.target.value), true);
+    });
+  });
+
+  window.addEventListener('keydown', (e) => {
+    const code = e.code;
+    if (code === 'Space' || code === 'ArrowUp' || code === 'ArrowDown') {
+      e.preventDefault();
+    }
+    state.keys[code] = true;
+
+    if (code === 'KeyP' || code === 'Escape') {
+      if (state.mode === 'playing' || state.mode === 'paused') togglePause();
+    } else if (code === 'KeyM') {
+      const muted = audio.toggleMute();
+      muteBtn.textContent = muted ? '🔇' : '🔊';
+    } else if (code === 'Space') {
+      if (state.mode === 'title') {
+        startGame();
+      } else if (state.mode === 'playing') {
+        triggerPurge();
+      }
+    } else if (code === 'Enter' && (state.mode === 'title' || state.mode === 'gameover')) {
+      startGame();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    state.keys[e.code] = false;
+  });
+
+  // Canvas interactions: click ice floes to shatter, or drag directly on a gate
+  function getCanvasPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (state.mode !== 'playing') return;
+    audio.unlock();
+    const pos = getCanvasPos(e);
+
+    // 1. Check ice floes (generous hit radius for snappy tapping)
+    for (let i = state.iceFloes.length - 1; i >= 0; i--) {
+      const floe = state.iceFloes[i];
+      const dx = pos.x - floe.x;
+      const dy = pos.y - floe.y;
+      if (dx * dx + dy * dy <= (floe.r + 18) * (floe.r + 18)) {
+        shatterIce(i);
+        return;
+      }
+    }
+
+    // 2. Check direct gate drag
+    const L = getLayout();
+    for (let i = 0; i < 3; i++) {
+      const gx = width * GATE_CONFIG[i].xNorm;
+      if (
+        Math.abs(pos.x - gx) <= L.gateW * 0.65 &&
+        pos.y >= L.gateY - 10 &&
+        pos.y <= L.gateY + L.gateH + 14
+      ) {
+        if (!state.gates[i].jammed) {
+          state.dragGate = i;
+          const pct = (1 - (pos.y - L.gateY) / L.gateH) * 100;
+          setGateTarget(i, pct);
+        } else {
+          showToast('SHATTER ICE TO UNJAM GATE', 1.2);
+        }
+        return;
+      }
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (state.dragGate < 0 || state.mode !== 'playing') return;
+    const pos = getCanvasPos(e);
+    const L = getLayout();
+    const pct = (1 - (pos.y - L.gateY) / L.gateH) * 100;
+    setGateTarget(state.dragGate, pct);
+  });
+
+  window.addEventListener('pointerup', () => {
+    state.dragGate = -1;
+  });
+
+  // ---------------------------------------------------------------------------
+  // Ice Floes (Debris Hazard)
+  // ---------------------------------------------------------------------------
+  function spawnIceFloe() {
+    const gateIdx = Math.floor(Math.random() * 3);
+    const targetX = width * GATE_CONFIG[gateIdx].xNorm;
+    const startLeft = Math.random() < 0.5;
+    const startX = startLeft ? width * 0.08 : width * 0.92;
+    const L = getLayout();
+    const floe = {
+      x: startX,
+      y: L.waterLevelY - 4,
+      targetX,
+      gateIdx,
+      r: 18 + Math.random() * 9,
+      angle: Math.random() * Math.PI * 2,
+      spin: (Math.random() - 0.5) * 0.6,
+      speed: 26 + Math.random() * 18 + state.phaseIndex * 4,
+      jammed: false,
+      points: [],
+    };
+    const verts = 6 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < verts; i++) {
+      const a = (i / verts) * Math.PI * 2;
+      const rad = floe.r * (0.76 + Math.random() * 0.34);
+      floe.points.push({ x: Math.cos(a) * rad, y: Math.sin(a) * rad * 0.68 });
+    }
+    state.iceFloes.push(floe);
+  }
+
+  function shatterIce(index) {
+    const floe = state.iceFloes[index];
+    if (!floe) return;
+
+    if (floe.jammed) {
+      const g = state.gates[floe.gateIdx];
+      g.jammed = false;
+      gateSliders[floe.gateIdx].disabled = false;
+      gatePanels[floe.gateIdx].classList.remove('jammed');
+      gateStates[floe.gateIdx].textContent = 'OK';
+      gateStates[floe.gateIdx].classList.remove('jammed');
+      addFloatText(floe.x, floe.y - 18, 'GATE CLEARED +150', '#58e19b');
+      state.score += 150;
+    } else {
+      addFloatText(floe.x, floe.y - 18, '+75', '#6fe3ff');
+      state.score += 75;
+    }
+
+    state.iceCleared += 1;
+    state.shake = Math.max(state.shake, 4);
+    audio.playIceBreak();
+
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 60 + Math.random() * 170;
+      state.spray.push({
+        x: floe.x,
+        y: floe.y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 60,
+        size: 3 + Math.random() * 5,
+        life: 0.45 + Math.random() * 0.35,
+        maxLife: 0.8,
+        color: i % 2 === 0 ? '#d8f8ff' : '#6fe3ff',
+      });
+    }
+
+    state.iceFloes.splice(index, 1);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Simulation Step
+  // ---------------------------------------------------------------------------
+  function updateSimulation(dt) {
+    state.time += dt;
+
+    // Gentle animated background on title / gameover
+    if (state.mode !== 'playing') {
+      updateWeather(dt, PHASES[0]);
+      emitWaterfallSpray(dt, 0.35);
+      updateParticles(dt);
+      return;
+    }
+
+    state.elapsed += dt;
+
+    // Toast fade
+    if (state.toastTimer > 0) {
+      state.toastTimer -= dt;
+      if (state.toastTimer <= 0) toastEl.classList.add('hidden');
+    }
+
+    // Keyboard smooth gate adjustments
+    const keyRate = 68;
+    if (state.keys.KeyQ) setGateTarget(0, state.gates[0].target + keyRate * dt);
+    if (state.keys.KeyA) setGateTarget(0, state.gates[0].target - keyRate * dt);
+    if (state.keys.KeyW) setGateTarget(1, state.gates[1].target + keyRate * dt);
+    if (state.keys.KeyS) setGateTarget(1, state.gates[1].target - keyRate * dt);
+    if (state.keys.KeyE) setGateTarget(2, state.gates[2].target + keyRate * dt);
+    if (state.keys.KeyD) setGateTarget(2, state.gates[2].target - keyRate * dt);
+
+    // Phase progression
+    state.phaseTimer -= dt;
+    if (state.phaseTimer <= 0) {
+      state.phaseIndex = (state.phaseIndex + 1) % PHASES.length;
+      state.phaseTimer = PHASE_DURATION;
+      showToast(`INCOMING: ${PHASES[state.phaseIndex].name}`, 2.4);
+    }
+    const phase = PHASES[state.phaseIndex];
+
+    // Smoothly shift inflow inside phase band
+    const waveMod = Math.sin(state.elapsed * 0.45) * 0.5 + 0.5;
+    const rampBonus = Math.min(10, state.elapsed * 0.045);
+    const desiredInflow = phase.minInflow + (phase.maxInflow - phase.minInflow) * waveMod + rampBonus;
+    state.inflow += (desiredInflow - state.inflow) * Math.min(1, dt * 1.4);
+
+    // Target MW shifts periodically
+    state.nextTargetTimer -= dt;
+    if (state.nextTargetTimer <= 0) {
+      state.nextTargetTimer = 6.5 + Math.random() * 4.5;
+      state.targetOutput = Math.round(phase.targetMin + Math.random() * (phase.targetMax - phase.targetMin));
+    }
+
+    // Purge timers
+    if (state.purgeTimer > 0) state.purgeTimer = Math.max(0, state.purgeTimer - dt);
+    if (state.purgeCooldown > 0) state.purgeCooldown = Math.max(0, state.purgeCooldown - dt);
+
+    // Gate actuation & flow calculations
+    let totalBleed = 0;
+    let rawPower = 0;
+    let totalFlowNorm = 0;
+    const headFactor = 0.7 + (state.pressure / 100) * 0.65;
+
+    state.gates.forEach((g, i) => {
+      const cfg = GATE_CONFIG[i];
+      g.opening += (g.target - g.opening) * Math.min(1, dt * 8);
+      g.flow = g.opening / 100;
+      totalBleed += g.opening * cfg.bleed * headFactor;
+      rawPower += g.opening * cfg.power * headFactor;
+      totalFlowNorm += g.flow;
+    });
+
+    const purgeBleed = state.purgeTimer > 0 ? 34 : 0;
+    const netDelta = (state.inflow - totalBleed - purgeBleed) * 0.38;
+    state.pressureVel = netDelta;
+    state.pressure = Math.max(0, Math.min(100, state.pressure + netDelta * dt));
+    state.output = state.output + (Math.min(100, rawPower) - state.output) * Math.min(1, dt * 6);
+
+    // Score ticks: reward staying in output target band & safe pressure
+    const diff = Math.abs(state.output - state.targetOutput);
+    const inTargetBand = diff <= 11;
+    const inSafePressure = state.pressure >= 18 && state.pressure <= 84;
+    if (inTargetBand && inSafePressure) {
+      state.score += 36 * dt;
+    } else if (inSafePressure) {
+      state.score += 10 * dt;
+    }
+
+    // Critical pressure & damage handling
+    if (state.graceTimer > 0) state.graceTimer -= dt;
+    const criticalHigh = state.pressure >= 90;
+    const criticalLow = state.pressure <= 8;
+    audio.tickAlarm(dt, criticalHigh || criticalLow);
+
+    if (criticalHigh) {
+      state.shake = Math.max(state.shake, 3.5);
+      state.flashRed = Math.min(0.6, state.flashRed + dt * 1.4);
+    } else {
+      state.flashRed = Math.max(0, state.flashRed - dt * 1.8);
+    }
+
+    if ((state.pressure >= 99.6 || state.pressure <= 0.4) && state.graceTimer <= 0) {
+      state.integrity -= 1;
+      state.graceTimer = 2.6;
+      state.shake = 14;
+      state.flashRed = 0.75;
+      audio.playDamage();
+
+      if (state.integrity <= 0) {
+        endGame(state.pressure >= 99.6 ? 'high' : 'low');
+        return;
+      }
+
+      if (state.pressure >= 99.6) {
+        state.pressure = 78;
+        showToast('STRUCTURAL RELIEF! INTEGRITY DAMAGED', 2.2);
+      } else {
+        state.pressure = 24;
+        showToast('RESERVOIR REFILL! INTEGRITY DAMAGED', 2.2);
+      }
+    }
+
+    // Ice floe spawning & movement
+    state.iceSpawnTimer -= dt;
+    if (state.iceSpawnTimer <= 0 && state.iceFloes.length < 4) {
+      spawnIceFloe();
+      const base = 1 / Math.max(0.12, phase.iceRate);
+      state.iceSpawnTimer = Math.max(2.6, base * (0.75 + Math.random() * 0.55));
+    }
+
+    const L = getLayout();
+    for (let i = state.iceFloes.length - 1; i >= 0; i--) {
+      const floe = state.iceFloes[i];
+      floe.y = L.waterLevelY - 2 + Math.sin(state.time * 3 + i) * 3;
+      if (!floe.jammed) {
+        const dx = floe.targetX - floe.x;
+        if (Math.abs(dx) < 8) {
+          floe.x = floe.targetX;
+          floe.jammed = true;
+          const g = state.gates[floe.gateIdx];
+          if (!g.jammed) {
+            g.jammed = true;
+            g.target = Math.max(0, Math.min(g.target, 12));
+            gateSliders[floe.gateIdx].disabled = true;
+            gatePanels[floe.gateIdx].classList.add('jammed');
+            gateStates[floe.gateIdx].textContent = 'JAMMED';
+            gateStates[floe.gateIdx].classList.add('jammed');
+            audio.playDamage();
+            showToast(`${GATE_CONFIG[floe.gateIdx].name} JAMMED! CLICK ICE`, 2.2);
+          }
+        } else {
+          floe.x += Math.sign(dx) * floe.speed * dt;
+          floe.angle += floe.spin * dt;
+        }
+      }
+    }
+
+    // Ambient sound & visuals
+    audio.updateAmbient(totalFlowNorm / 3, state.purgeTimer > 0, true);
+    updateWeather(dt, phase);
+    emitWaterfallSpray(dt, totalFlowNorm / 3 + (state.purgeTimer > 0 ? 0.8 : 0));
+    updateParticles(dt);
+
+    state.shake = Math.max(0, state.shake - dt * 26);
+
+    syncHUD();
+  }
+
+  function updateWeather(dt, phase) {
+    const isRain = phase.rain > phase.snow;
+    for (const p of state.weather) {
+      if (isRain) {
+        p.x -= 45 * dt * p.speed;
+        p.y += 420 * dt * p.speed;
+      } else {
+        p.x += Math.sin(state.time * 1.4 + p.size) * 28 * dt;
+        p.y += 58 * dt * p.speed;
+      }
+      if (p.y > height + 10) {
+        p.y = -10;
+        p.x = Math.random() * width;
+      }
+      if (p.x < -10) p.x = width + 10;
+      if (p.x > width + 10) p.x = -10;
+    }
+  }
+
+  function emitWaterfallSpray(dt, intensity) {
+    const L = getLayout();
+    const spawnCount = state.mode === 'playing' ? 1 : 0;
+
+    for (let i = 0; i < 3; i++) {
+      const flow = state.mode === 'playing' ? state.gates[i].flow : 0.25;
+      if (flow < 0.05) continue;
+      const gx = width * GATE_CONFIG[i].xNorm;
+      const count = Math.ceil(flow * 3.2) + spawnCount;
+      for (let k = 0; k < count; k++) {
+        if (state.spray.length > 260) break;
+        state.spray.push({
+          x: gx + (Math.random() - 0.5) * L.gateW * 0.75 * flow,
+          y: L.tailraceY - 4 + (Math.random() - 0.5) * 8,
+          vx: (Math.random() - 0.5) * (65 + flow * 95),
+          vy: -(28 + Math.random() * 68 * flow),
+          size: 2.5 + Math.random() * (4.5 * flow + 1.5),
+          life: 0.4 + Math.random() * 0.45,
+          maxLife: 0.85,
+          color: 'rgba(218, 246, 255, 0.85)',
+        });
+      }
+    }
+
+    if (state.purgeTimer > 0) {
+      for (let k = 0; k < 6; k++) {
+        if (state.spray.length > 320) break;
+        state.spray.push({
+          x: width * 0.5 + (Math.random() - 0.5) * 90,
+          y: L.tailraceY - 12,
+          vx: (Math.random() - 0.5) * 260,
+          vy: -(60 + Math.random() * 140),
+          size: 5 + Math.random() * 7,
+          life: 0.55 + Math.random() * 0.35,
+          maxLife: 0.9,
+          color: 'rgba(255, 224, 186, 0.9)',
+        });
+      }
+    }
+    void dt;
+    void intensity;
+  }
+
+  function updateParticles(dt) {
+    for (let i = state.spray.length - 1; i >= 0; i--) {
+      const p = state.spray[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        state.spray.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 170 * dt;
+    }
+
+    for (let i = state.floats.length - 1; i >= 0; i--) {
+      const f = state.floats[i];
+      f.life -= dt;
+      f.y -= 34 * dt;
+      if (f.life <= 0) state.floats.splice(i, 1);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // HUD Sync
+  // ---------------------------------------------------------------------------
+  function syncHUD() {
+    const p = Math.round(state.pressure);
+    hudPressure.textContent = `${p}%`;
+    pressureBar.style.width = `${p}%`;
+
+    if (p >= 85 || p <= 15) {
+      pressureBar.style.background = 'linear-gradient(90deg, #ff4f5e, #ff9c42)';
+      hudPressure.style.color = '#ff727f';
+    } else if (p >= 70 || p <= 28) {
+      pressureBar.style.background = 'linear-gradient(90deg, #f5c15d, #ff9c42)';
+      hudPressure.style.color = '#f5c15d';
+    } else {
+      pressureBar.style.background = 'linear-gradient(90deg, #6fe3ff, #58e19b)';
+      hudPressure.style.color = '#edf6f9';
+    }
+
+    hudTrend.textContent = state.pressureVel > 0.6 ? '↑' : state.pressureVel < -0.6 ? '↓' : '→';
+    hudTrend.style.color = state.pressureVel > 0.6 ? '#ff9c42' : state.pressureVel < -0.6 ? '#6fe3ff' : '#58e19b';
+
+    hudOutput.textContent = String(Math.round(state.output));
+    hudTarget.textContent = `${state.targetOutput} MW`;
+    outputBar.style.width = `${Math.min(100, Math.max(0, state.output))}%`;
+    targetZone.style.left = `${Math.max(0, state.targetOutput - 11)}%`;
+    targetZone.style.width = '22%';
+
+    phaseBadge.textContent = PHASES[state.phaseIndex].name;
+    hudScore.textContent = Math.floor(state.score).toLocaleString();
+    hudTime.textContent = formatTime(state.elapsed);
+
+    integrityPips.forEach((pip, i) => {
+      pip.classList.toggle('active', i < state.integrity);
+    });
+
+    state.gates.forEach((g, i) => {
+      gateVals[i].textContent = `${Math.round(g.opening)}%`;
+      if (!g.jammed && state.dragGate === i) {
+        gateSliders[i].value = String(Math.round(g.target));
+      }
+    });
+
+    if (state.purgeTimer > 0) {
+      purgeBtn.disabled = true;
+      purgeStatus.textContent = 'PURGING';
+      purgeFill.style.transform = `scaleY(${state.purgeTimer / PURGE_DURATION})`;
+    } else if (state.purgeCooldown > 0) {
+      purgeBtn.disabled = true;
+      purgeStatus.textContent = `${Math.ceil(state.purgeCooldown)}s`;
+      purgeFill.style.transform = `scaleY(${1 - state.purgeCooldown / PURGE_COOLDOWN})`;
+    } else {
+      purgeBtn.disabled = false;
+      purgeStatus.textContent = 'READY';
+      purgeFill.style.transform = 'scaleY(1)';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering
+  // ---------------------------------------------------------------------------
+  function render() {
+    ctx.save();
+
+    if (state.shake > 0.2) {
+      const sx = (Math.random() - 0.5) * state.shake * 2;
+      const sy = (Math.random() - 0.5) * state.shake * 2;
+      ctx.translate(sx, sy);
+    }
+
+    const L = getLayout();
+
+    drawSkyAndAurora();
+    drawMountains();
+    drawReservoir(L);
+    drawIceFloes();
+    drawDamStructure(L);
+    drawGatesAndWaterfalls(L);
+    drawTailrace(L);
+    drawSprayParticles();
+    drawWeather();
+    drawFloatingText();
+    drawWarningVignette();
+
+    ctx.restore();
+  }
+
+  function drawSkyAndAurora() {
+    const grad = ctx.createLinearGradient(0, 0, 0, height * 0.55);
+    grad.addColorStop(0, '#071422');
+    grad.addColorStop(0.5, '#0f293c');
+    grad.addColorStop(1, '#204659');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle stars
+    for (const s of state.stars) {
+      const alpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(state.time * 1.8 + s.twinkle));
+      ctx.fillStyle = `rgba(220, 245, 255, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(s.x * width, s.y * height, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Nordic Aurora ribbons
+    ctx.save();
+    for (let b = 0; b < 2; b++) {
+      ctx.beginPath();
+      const baseY = height * (0.14 + b * 0.06);
+      ctx.moveTo(0, baseY);
+      for (let x = 0; x <= width; x += 28) {
+        const y =
+          baseY +
+          Math.sin(x * 0.004 + state.time * 0.35 + b * 2) * 24 +
+          Math.cos(x * 0.008 - state.time * 0.22) * 12;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(width, baseY + 60);
+      ctx.lineTo(0, baseY + 60);
+      ctx.closePath();
+
+      const ag = ctx.createLinearGradient(0, baseY - 25, 0, baseY + 65);
+      ag.addColorStop(0, 'rgba(72, 232, 180, 0)');
+      ag.addColorStop(0.5, b === 0 ? 'rgba(72, 232, 180, 0.13)' : 'rgba(90, 200, 255, 0.09)');
+      ag.addColorStop(1, 'rgba(72, 232, 180, 0)');
+      ctx.fillStyle = ag;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawMountains() {
+    // Distant range
+    ctx.fillStyle = '#0f2636';
+    ctx.beginPath();
+    ctx.moveTo(0, height * 0.45);
+    const farPeaks = [0, 0.14, 0.28, 0.44, 0.6, 0.75, 0.88, 1];
+    const farH = [0.22, 0.13, 0.25, 0.16, 0.24, 0.12, 0.21, 0.25];
+    for (let i = 0; i < farPeaks.length; i++) {
+      ctx.lineTo(width * farPeaks[i], height * farH[i]);
+    }
+    ctx.lineTo(width, height * 0.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Snow caps
+    ctx.fillStyle = 'rgba(214, 240, 250, 0.22)';
+    for (const idx of [1, 3, 5]) {
+      const px = width * farPeaks[idx];
+      const py = height * farH[idx];
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px - width * 0.045, py + height * 0.055);
+      ctx.lineTo(px - width * 0.01, py + height * 0.042);
+      ctx.lineTo(px + width * 0.038, py + height * 0.058);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Steep Fjord Cliff Walls (left & right framing the dam)
+    ctx.fillStyle = '#12202b';
+    ctx.beginPath();
+    ctx.moveTo(0, height * 0.18);
+    ctx.lineTo(width * 0.11, height * 0.28);
+    ctx.lineTo(width * 0.18, height * 0.46);
+    ctx.lineTo(width * 0.15, height);
+    ctx.lineTo(0, height);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(width, height * 0.16);
+    ctx.lineTo(width * 0.89, height * 0.27);
+    ctx.lineTo(width * 0.82, height * 0.46);
+    ctx.lineTo(width * 0.85, height);
+    ctx.lineTo(width, height);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle cliff rim highlights
+    ctx.strokeStyle = 'rgba(130, 198, 224, 0.18)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, height * 0.18);
+    ctx.lineTo(width * 0.11, height * 0.28);
+    ctx.lineTo(width * 0.18, height * 0.46);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(width, height * 0.16);
+    ctx.lineTo(width * 0.89, height * 0.27);
+    ctx.lineTo(width * 0.82, height * 0.46);
+    ctx.stroke();
+  }
+
+  function drawReservoir(L) {
+    const waveAmp = 2 + (state.pressure / 100) * 5.5 + (state.purgeTimer > 0 ? 4 : 0);
+    const resGrad = ctx.createLinearGradient(0, L.waterLevelY - 10, 0, L.damTop + 20);
+    resGrad.addColorStop(0, state.pressure > 82 ? '#296e87' : '#1b6d8c');
+    resGrad.addColorStop(1, '#0c3042');
+
+    ctx.fillStyle = resGrad;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.12, height * 0.5);
+    for (let x = width * 0.12; x <= width * 0.88; x += 18) {
+      const wy =
+        L.waterLevelY +
+        Math.sin(x * 0.025 + state.time * 2.6) * waveAmp +
+        Math.cos(x * 0.05 - state.time * 1.9) * (waveAmp * 0.45);
+      ctx.lineTo(x, wy);
+    }
+    ctx.lineTo(width * 0.88, height * 0.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing foam crest line
+    ctx.strokeStyle = state.pressure > 85 ? 'rgba(255, 165, 120, 0.72)' : 'rgba(155, 232, 255, 0.6)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (let x = width * 0.12; x <= width * 0.88; x += 18) {
+      const wy =
+        L.waterLevelY +
+        Math.sin(x * 0.025 + state.time * 2.6) * waveAmp +
+        Math.cos(x * 0.05 - state.time * 1.9) * (waveAmp * 0.45);
+      if (x === width * 0.12) ctx.moveTo(x, wy);
+      else ctx.lineTo(x, wy);
+    }
+    ctx.stroke();
+  }
+
+  function drawIceFloes() {
+    for (const floe of state.iceFloes) {
+      ctx.save();
+      ctx.translate(floe.x, floe.y);
+      ctx.rotate(floe.angle);
+
+      ctx.fillStyle = floe.jammed ? '#ffe0e3' : '#d2f4ff';
+      ctx.strokeStyle = floe.jammed ? '#ff4f5e' : '#6fe3ff';
+      ctx.lineWidth = floe.jammed ? 3 : 2;
+      ctx.beginPath();
+      floe.points.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner crystal sheen
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.beginPath();
+      ctx.arc(-floe.r * 0.2, -floe.r * 0.16, floe.r * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+
+      // Tap indicator ring on jammed or close floes
+      if (floe.jammed || state.mode === 'playing') {
+        const pulse = 0.4 + 0.4 * Math.sin(state.time * 6);
+        ctx.strokeStyle = floe.jammed ? `rgba(255, 79, 94, ${pulse})` : `rgba(111, 227, 255, ${pulse * 0.45})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(floe.x, floe.y, floe.r + 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  function drawDamStructure(L) {
+    // Concrete dam face with slight perspective bevel
+    const damGrad = ctx.createLinearGradient(0, L.damTop, 0, L.damBottom);
+    damGrad.addColorStop(0, '#445866');
+    damGrad.addColorStop(0.18, '#344652');
+    damGrad.addColorStop(1, '#1d2a34');
+
+    ctx.fillStyle = damGrad;
+    ctx.beginPath();
+    ctx.moveTo(L.damLeft, L.damTop);
+    ctx.lineTo(L.damRight, L.damTop);
+    ctx.lineTo(L.damRight - width * 0.025, L.damBottom);
+    ctx.lineTo(L.damLeft + width * 0.025, L.damBottom);
+    ctx.closePath();
+    ctx.fill();
+
+    // Concrete horizontal expansion seams
+    ctx.strokeStyle = 'rgba(10, 18, 25, 0.35)';
+    ctx.lineWidth = 1.5;
+    for (let i = 1; i < 6; i++) {
+      const y = L.damTop + ((L.damBottom - L.damTop) * i) / 6;
+      ctx.beginPath();
+      ctx.moveTo(L.damLeft + 10, y);
+      ctx.lineTo(L.damRight - 10, y);
+      ctx.stroke();
+    }
+
+    // Top deck walkway
+    ctx.fillStyle = '#5a707f';
+    ctx.fillRect(L.damLeft - 6, L.damTop - 10, L.damW + 12, 14);
+    ctx.fillStyle = 'rgba(245, 193, 93, 0.65)';
+    ctx.fillRect(L.damLeft, L.damTop + 2, L.damW, 3);
+
+    // Warm glowing control room windows
+    const winY = L.damTop + 22;
+    const winCount = 5;
+    for (let i = 0; i < winCount; i++) {
+      const wx = L.damLeft + L.damW * (0.14 + i * 0.18) - 10;
+      ctx.fillStyle = 'rgba(255, 210, 128, 0.72)';
+      ctx.fillRect(wx, winY, 20, 10);
+      ctx.fillStyle = 'rgba(255, 210, 128, 0.14)';
+      ctx.fillRect(wx - 4, winY - 4, 28, 18);
+    }
+
+    // Center Diegetic Pressure Arc Gauge on Dam Wall
+    const gaugeX = width * 0.5;
+    const gaugeY = L.damTop + 52;
+    const gaugeR = Math.max(20, Math.min(28, width * 0.024));
+    ctx.fillStyle = '#12202b';
+    ctx.beginPath();
+    ctx.arc(gaugeX, gaugeY, gaugeR + 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 204, 224, 0.4)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const startA = Math.PI * 0.8;
+    const sweep = Math.PI * 1.4;
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(gaugeX, gaugeY, gaugeR - 4, startA, startA + sweep);
+    ctx.stroke();
+
+    const pNorm = state.pressure / 100;
+    ctx.strokeStyle = pNorm > 0.82 ? '#ff4f5e' : pNorm > 0.65 ? '#f5c15d' : '#58e19b';
+    ctx.beginPath();
+    ctx.arc(gaugeX, gaugeY, gaugeR - 4, startA, startA + sweep * pNorm);
+    ctx.stroke();
+
+    // Needle
+    const na = startA + sweep * pNorm;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(gaugeX, gaugeY);
+    ctx.lineTo(gaugeX + Math.cos(na) * (gaugeR - 7), gaugeY + Math.sin(na) * (gaugeR - 7));
+    ctx.stroke();
+
+    // Emergency Purge Blast Jet
+    if (state.purgeTimer > 0) {
+      const jetGrad = ctx.createLinearGradient(0, L.damTop + 70, 0, L.tailraceY);
+      jetGrad.addColorStop(0, 'rgba(255, 232, 196, 0.92)');
+      jetGrad.addColorStop(1, 'rgba(255, 165, 92, 0.25)');
+      ctx.fillStyle = jetGrad;
+      ctx.fillRect(width * 0.5 - 32, L.damTop + 76, 64, L.tailraceY - (L.damTop + 70));
+    }
+  }
+
+  function drawGatesAndWaterfalls(L) {
+    for (let i = 0; i < 3; i++) {
+      const cfg = GATE_CONFIG[i];
+      const gate = state.gates[i];
+      const gx = width * cfg.xNorm;
+      const xLeft = gx - L.gateW / 2;
+
+      // Dark sluice cavity
+      ctx.fillStyle = '#09151e';
+      ctx.fillRect(xLeft, L.gateY, L.gateW, L.gateH);
+
+      // Steel frame
+      ctx.strokeStyle = gate.jammed ? '#ff4f5e' : cfg.color;
+      ctx.lineWidth = gate.jammed ? 3 : 2;
+      ctx.strokeRect(xLeft, L.gateY, L.gateW, L.gateH);
+
+      // Pouring waterfall stream
+      const flow = state.mode === 'playing' ? gate.flow : 0.25;
+      if (flow > 0.03) {
+        const streamW = L.gateW * (0.24 + flow * 0.72);
+        const streamTop = L.gateY + L.gateH * (1 - flow);
+        const sGrad = ctx.createLinearGradient(gx, streamTop, gx, L.tailraceY);
+        sGrad.addColorStop(0, 'rgba(218, 248, 255, 0.92)');
+        sGrad.addColorStop(0.55, 'rgba(116, 212, 240, 0.85)');
+        sGrad.addColorStop(1, 'rgba(195, 242, 255, 0.7)');
+
+        ctx.fillStyle = sGrad;
+        ctx.fillRect(gx - streamW / 2, streamTop, streamW, L.tailraceY - streamTop + 4);
+
+        // Moving white streak highlights inside waterfall
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        for (let s = 0; s < 3; s++) {
+          const offset = ((state.time * (180 + flow * 240) + s * 62) % (L.tailraceY - streamTop));
+          ctx.fillRect(
+            gx - streamW * 0.32 + s * (streamW * 0.28),
+            streamTop + offset,
+            Math.max(2, streamW * 0.08),
+            18
+          );
+        }
+      }
+
+      // Steel vertical shutter gate (lowers as closing)
+      const shutterH = L.gateH * (1 - flow);
+      if (shutterH > 2) {
+        const sg = ctx.createLinearGradient(xLeft, L.gateY, xLeft, L.gateY + shutterH);
+        sg.addColorStop(0, '#5f7482');
+        sg.addColorStop(1, '#364957');
+        ctx.fillStyle = sg;
+        ctx.fillRect(xLeft + 2, L.gateY + 1, L.gateW - 4, shutterH);
+
+        // Hazard stripe at bottom edge of shutter
+        ctx.fillStyle = gate.jammed ? '#ff4f5e' : 'rgba(245, 193, 93, 0.8)';
+        ctx.fillRect(xLeft + 2, L.gateY + Math.max(1, shutterH - 5), L.gateW - 4, 4);
+      }
+
+      // Percentage readout badge right above gate
+      ctx.font = '700 12px "Inter", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = gate.jammed ? '#ff727f' : '#e6f6fc';
+      ctx.fillText(gate.jammed ? 'JAM!' : `${Math.round(gate.opening)}%`, gx, L.gateY - 8);
+    }
+  }
+
+  function drawTailrace(L) {
+    const grad = ctx.createLinearGradient(0, L.tailraceY - 12, 0, height);
+    grad.addColorStop(0, '#1e5f7c');
+    grad.addColorStop(0.35, '#0e364a');
+    grad.addColorStop(1, '#051520');
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(0, L.tailraceY);
+    for (let x = 0; x <= width; x += 24) {
+      const wy = L.tailraceY + Math.sin(x * 0.03 - state.time * 3.4) * 4.5;
+      ctx.lineTo(x, wy);
+    }
+    ctx.lineTo(width, height);
+    ctx.lineTo(0, height);
+    ctx.closePath();
+    ctx.fill();
+
+    // Churning white foam line
+    ctx.strokeStyle = 'rgba(206, 244, 255, 0.55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = 0; x <= width; x += 24) {
+      const wy = L.tailraceY + Math.sin(x * 0.03 - state.time * 3.4) * 4.5;
+      if (x === 0) ctx.moveTo(x, wy);
+      else ctx.lineTo(x, wy);
+    }
+    ctx.stroke();
+  }
+
+  function drawSprayParticles() {
+    for (const p of state.spray) {
+      const alpha = Math.max(0, p.life / p.maxLife);
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawWeather() {
+    const phase = PHASES[state.phaseIndex];
+    const isRain = phase.rain > phase.snow;
+    if (isRain) {
+      ctx.strokeStyle = 'rgba(182, 224, 240, 0.34)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (const p of state.weather) {
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - 4, p.y + 14);
+      }
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(232, 248, 255, 0.45)';
+      for (const p of state.weather) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function drawFloatingText() {
+    ctx.textAlign = 'center';
+    ctx.font = '800 14px "Inter", system-ui, sans-serif';
+    for (const f of state.floats) {
+      ctx.globalAlpha = Math.max(0, f.life / f.maxLife);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawWarningVignette() {
+    if (state.flashRed <= 0.01) return;
+    const vg = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      Math.min(width, height) * 0.28,
+      width / 2,
+      height / 2,
+      Math.max(width, height) * 0.65
+    );
+    vg.addColorStop(0, 'rgba(255, 45, 65, 0)');
+    vg.addColorStop(1, `rgba(255, 45, 65, ${state.flashRed * 0.72})`);
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Main Loop
+  // ---------------------------------------------------------------------------
+  let lastTs = performance.now();
+
+  function loop(ts) {
+    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
+
+    if (state.mode !== 'paused') {
+      updateSimulation(dt);
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();

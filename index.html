@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Fjord Pressure Control</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas" aria-label="Fjord Pressure Control game canvas"></canvas>
+
+    <!-- Minimal Top HUD (visible during gameplay) -->
+    <header id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-group">
+        <div class="hud-card">
+          <span class="hud-label">PRESSURE</span>
+          <div class="hud-value-row">
+            <span id="hudPressure" class="hud-value">50%</span>
+            <span id="hudTrend" class="hud-trend">→</span>
+          </div>
+          <div class="mini-bar"><div id="pressureBar" class="mini-bar-fill"></div></div>
+        </div>
+        <div class="hud-card">
+          <span class="hud-label">OUTPUT / TARGET</span>
+          <div class="hud-value-row">
+            <span id="hudOutput" class="hud-value">40</span>
+            <span class="hud-sep">/</span>
+            <span id="hudTarget" class="hud-target">45 MW</span>
+          </div>
+          <div class="mini-bar target-bar">
+            <div id="targetZone" class="target-zone"></div>
+            <div id="outputBar" class="mini-bar-fill output-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div id="phaseBadge" class="phase-badge">CALM MELT</div>
+        <div id="hudScore" class="score-readout">0</div>
+      </div>
+
+      <div class="hud-group hud-right">
+        <div class="hud-card integrity-card">
+          <span class="hud-label">DAM INTEGRITY</span>
+          <div class="integrity-pips" id="integrityPips">
+            <span class="pip active"></span>
+            <span class="pip active"></span>
+            <span class="pip active"></span>
+          </div>
+          <span id="hudTime" class="hud-sub">00:00</span>
+        </div>
+        <div class="hud-actions">
+          <button id="muteBtn" class="icon-btn" title="Toggle Sound (M)" aria-label="Toggle Sound">🔊</button>
+          <button id="pauseBtn" class="icon-btn" title="Pause (P)" aria-label="Pause Game">⏸</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Bottom Gate Control Console (visible during gameplay) -->
+    <section id="controls" class="controls hidden" aria-label="Dam Gate Controls">
+      <div class="gate-panel" data-gate="0">
+        <div class="gate-header">
+          <span class="gate-key">Q/A</span>
+          <span class="gate-name">WEST SLUICE</span>
+          <span id="gateVal0" class="gate-val">30%</span>
+        </div>
+        <input id="gateSlider0" type="range" min="0" max="100" value="30" class="gate-slider sluice" aria-label="West Sluice opening" />
+        <div class="gate-meta">
+          <span>Steady Bleed</span>
+          <span id="gateState0" class="gate-state">OK</span>
+        </div>
+      </div>
+
+      <div class="gate-panel" data-gate="1">
+        <div class="gate-header">
+          <span class="gate-key">W/S</span>
+          <span class="gate-name">CORE TURBINE</span>
+          <span id="gateVal1" class="gate-val">40%</span>
+        </div>
+        <input id="gateSlider1" type="range" min="0" max="100" value="40" class="gate-slider turbine" aria-label="Core Turbine opening" />
+        <div class="gate-meta">
+          <span>High MW Output</span>
+          <span id="gateState1" class="gate-state">OK</span>
+        </div>
+      </div>
+
+      <div class="gate-panel" data-gate="2">
+        <div class="gate-header">
+          <span class="gate-key">E/D</span>
+          <span class="gate-name">EAST SPILLWAY</span>
+          <span id="gateVal2" class="gate-val">20%</span>
+        </div>
+        <input id="gateSlider2" type="range" min="0" max="100" value="20" class="gate-slider spillway" aria-label="East Spillway opening" />
+        <div class="gate-meta">
+          <span>Rapid Relief</span>
+          <span id="gateState2" class="gate-state">OK</span>
+        </div>
+      </div>
+
+      <button id="purgeBtn" class="purge-btn" type="button">
+        <span class="purge-key">SPACE</span>
+        <span class="purge-title">PURGE</span>
+        <span id="purgeStatus" class="purge-status">READY</span>
+        <span id="purgeFill" class="purge-fill"></span>
+      </button>
+    </section>
+
+    <!-- Start Overlay -->
+    <div id="startOverlay" class="overlay">
+      <div class="modal-card">
+        <div class="eyebrow">HYDRO STATION · SECTOR VII</div>
+        <h1>Fjord Pressure Control</h1>
+        <p class="subtitle">
+          Balance the sluice gates, match the valley's power demand, and shatter drifting ice floes before glacial surges breach the dam.
+        </p>
+
+        <div class="legend-grid">
+          <div class="legend-item">
+            <span class="pill">Q / A · W / S · E / D</span>
+            <span>Adjust gates (or drag sliders / gates)</span>
+          </div>
+          <div class="legend-item">
+            <span class="pill">SPACE</span>
+            <span>Emergency Pressure Purge</span>
+          </div>
+          <div class="legend-item">
+            <span class="pill">CLICK ICE</span>
+            <span>Shatter debris jamming gates</span>
+          </div>
+        </div>
+
+        <button id="startBtn" class="primary-btn" type="button">Start Game</button>
+        <div class="best-line">Best Score: <span id="startBest">0</span></div>
+      </div>
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="pauseOverlay" class="overlay hidden">
+      <div class="modal-card compact">
+        <div class="eyebrow">SIMULATION PAUSED</div>
+        <h2>Station On Standby</h2>
+        <div class="btn-row">
+          <button id="resumeBtn" class="primary-btn" type="button">Resume</button>
+          <button id="restartPauseBtn" class="secondary-btn" type="button">Restart</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameOverOverlay" class="overlay hidden">
+      <div class="modal-card compact">
+        <div id="failTag" class="eyebrow danger">DAM BREACH</div>
+        <h2 id="failTitle">Over-Pressure Failure</h2>
+        <p id="failDesc" class="subtitle small">
+          The glacial reservoir exceeded structural limits.
+        </p>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">SCORE</span>
+            <span id="finalScore" class="stat-val">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">BEST</span>
+            <span id="finalBest" class="stat-val accent">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">SURVIVED</span>
+            <span id="finalTime" class="stat-val">00:00</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">ICE CLEARED</span>
+            <span id="finalIce" class="stat-val">0</span>
+          </div>
+        </div>
+
+        <button id="retryBtn" class="primary-btn" type="button">Play Again</button>
+      </div>
+    </div>
+
+    <!-- Dynamic Status Toast -->
+    <div id="toast" class="toast hidden" role="status"></div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
