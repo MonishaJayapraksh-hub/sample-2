@@ -81,6 +81,7 @@
   const PURGE_COOLDOWN = 9.0;
   const PHASE_DURATION = 22;
   const SHIFT_DURATION = 120; // 2:00 countdown shift timer
+  const ALL_BALANCED_WIN_TIME = 3.0; // Hold all 3 rigs balanced with clear routes to win
 
   // ---------------------------------------------------------------------------
   // Procedural Web Audio Engine
@@ -326,6 +327,7 @@
     elapsed: 0,
     timeLeft: SHIFT_DURATION,
     pressureEscalation: 0,
+    allBalancedTimer: 0,
     score: 0,
     best: parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0,
     pressure: 50,
@@ -514,6 +516,7 @@
     state.elapsed = 0;
     state.timeLeft = SHIFT_DURATION;
     state.pressureEscalation = 0;
+    state.allBalancedTimer = 0;
     state.score = 0;
     state.pressure = 50;
     state.pressureVel = 0;
@@ -609,7 +612,7 @@
   function endGame(reason) {
     state.mode = 'gameover';
     audio.updateAmbient(0, false, false);
-    if (reason === 'complete') {
+    if (reason === 'complete' || reason === 'all_balanced') {
       audio.playBalance();
     } else {
       audio.playDamage();
@@ -620,7 +623,11 @@
     if (hudWarnings) hudWarnings.classList.add('hidden');
     gameOverOverlay.classList.remove('hidden');
 
-    if (reason === 'complete') {
+    if (reason === 'all_balanced') {
+      const timeBonus = Math.round(state.timeLeft) * 15;
+      const integrityBonus = state.integrity * 300;
+      state.score += 1000 + timeBonus + integrityBonus;
+    } else if (reason === 'complete') {
       state.score += state.integrity * 500;
     }
 
@@ -630,12 +637,24 @@
       localStorage.setItem(BEST_KEY, String(state.best));
     }
 
-    if (reason === 'complete') {
+    if (reason === 'all_balanced') {
+      failTag.textContent = 'VICTORY';
+      failTag.classList.remove('danger');
+      failTag.classList.add('success');
+      failTitle.textContent = 'All Rigs Balanced!';
+      failDesc.textContent = `Every U-tube locked equal before fjord routes froze over (${formatTime(state.timeLeft)} left).`;
+    } else if (reason === 'complete') {
       failTag.textContent = 'SHIFT COMPLETE';
       failTag.classList.remove('danger');
       failTag.classList.add('success');
       failTitle.textContent = 'Fjord Stabilized';
       failDesc.textContent = `Countdown reached 00:00 with ${state.integrity} integrity remaining (+${state.integrity * 500} bonus).`;
+    } else if (reason === 'blocked') {
+      failTag.textContent = 'CHANNEL FROZEN';
+      failTag.classList.remove('success');
+      failTag.classList.add('danger');
+      failTitle.textContent = 'Routes Blocked';
+      failDesc.textContent = 'Calving glacier ice completely choked the fjord channel before all rigs balanced.';
     } else if (reason === 'high') {
       failTag.textContent = 'DAM BREACH';
       failTag.classList.remove('success');
@@ -960,6 +979,25 @@
     if (state.timeLeft <= 0) {
       endGame('complete');
       return;
+    }
+
+    // Lose condition if calving ice completely blocks fjord channel before victory
+    if (state.channelBlockage >= 100) {
+      endGame('blocked');
+      return;
+    }
+
+    // Win condition: hold all 3 rigs balanced while manifold routes are open
+    const allRigsBalanced = state.rigs.every((r) => r.balanced);
+    const routesClear = state.manifoldLinks.every((l) => !l.blocked);
+    if (allRigsBalanced && routesClear) {
+      state.allBalancedTimer += dt;
+      if (state.allBalancedTimer >= ALL_BALANCED_WIN_TIME) {
+        endGame('all_balanced');
+        return;
+      }
+    } else {
+      state.allBalancedTimer = Math.max(0, state.allBalancedTimer - dt * 1.5);
     }
 
     // Toast fade
@@ -1326,6 +1364,10 @@
     // Live prioritized warnings strip
     if (hudWarnings) {
       const warnings = [];
+      if (state.allBalancedTimer > 0.05 && state.mode === 'playing') {
+        const remain = Math.max(0, ALL_BALANCED_WIN_TIME - state.allBalancedTimer);
+        warnings.push({ level: 'win', text: `✓ HOLD ALL BALANCED · WIN IN ${remain.toFixed(1)}s` });
+      }
       if (state.pressure >= 82) {
         warnings.push({ level: 'crit', text: '⚠ HIGH PRESSURE CRITICAL' });
       } else if (state.pressure <= 14) {

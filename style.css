@@ -316,6 +316,13 @@ body {
   animation: pulseText 0.55s infinite alternate;
 }
 
+.warn-chip.win {
+  background: rgba(10, 42, 30, 0.92);
+  border: 1px solid var(--accent-green);
+  color: #c8ffe3;
+  box-shadow: 0 0 14px rgba(88, 225, 155, 0.4);
+}
+
 .integrity-card {
   min-width: 124px;
   display: flex;
