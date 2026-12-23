@@ -378,6 +378,53 @@ body {
   animation: pulseText 0.65s infinite alternate;
 }
 
+.rig-pressure-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(148, 204, 224, 0.16);
+}
+
+.rig-step-btn {
+  width: 28px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(111, 227, 255, 0.38);
+  background: rgba(16, 42, 58, 0.85);
+  color: var(--text-main);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.rig-step-btn:hover {
+  background: rgba(34, 82, 110, 0.95);
+  border-color: var(--accent-ice);
+}
+
+.rig-step-btn:active {
+  transform: scale(0.92);
+}
+
+.rig-pressure-readout {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.rig-pressure-readout strong {
+  color: var(--accent-ice);
+  font-size: 11px;
+  margin-left: 2px;
+}
+
 .purge-btn {
   position: relative;
   overflow: hidden;

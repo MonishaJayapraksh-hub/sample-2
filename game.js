@@ -49,6 +49,9 @@
   const gateSliders = [0, 1, 2].map((i) => document.getElementById(`gateSlider${i}`));
   const gateVals = [0, 1, 2].map((i) => document.getElementById(`gateVal${i}`));
   const gateStates = [0, 1, 2].map((i) => document.getElementById(`gateState${i}`));
+  const rigPressVals = [0, 1, 2].map((i) => document.getElementById(`rigPress${i}`));
+  const rigDecBtns = [0, 1, 2].map((i) => document.getElementById(`rigDec${i}`));
+  const rigIncBtns = [0, 1, 2].map((i) => document.getElementById(`rigInc${i}`));
   const gatePanels = Array.from(document.querySelectorAll('.gate-panel'));
 
   // ---------------------------------------------------------------------------
@@ -272,9 +275,9 @@
     ],
     activeRig: 1,
     rigs: [
-      { id: 0, label: 'RIG A', xNorm: 0.28, vx: 0, tilt: 0, bobOffset: 0.0, color: '#6fe3ff', wakeTimer: 0, steamTimer: 0.2 },
-      { id: 1, label: 'RIG B', xNorm: 0.50, vx: 0, tilt: 0, bobOffset: 2.1, color: '#f5c15d', wakeTimer: 0, steamTimer: 0.6 },
-      { id: 2, label: 'RIG C', xNorm: 0.72, vx: 0, tilt: 0, bobOffset: 4.2, color: '#58e19b', wakeTimer: 0, steamTimer: 1.0 },
+      { id: 0, label: 'RIG A', xNorm: 0.28, vx: 0, tilt: 0, bobOffset: 0.0, color: '#6fe3ff', wakeTimer: 0, steamTimer: 0.2, pressure: 48, targetPressure: 48 },
+      { id: 1, label: 'RIG B', xNorm: 0.50, vx: 0, tilt: 0, bobOffset: 2.1, color: '#f5c15d', wakeTimer: 0, steamTimer: 0.6, pressure: 54, targetPressure: 54 },
+      { id: 2, label: 'RIG C', xNorm: 0.72, vx: 0, tilt: 0, bobOffset: 4.2, color: '#58e19b', wakeTimer: 0, steamTimer: 1.0, pressure: 42, targetPressure: 42 },
     ],
     wakes: [],
     iceFloes: [],
@@ -428,6 +431,7 @@
     });
 
     const rigStartX = [0.28, 0.50, 0.72];
+    const rigStartP = [48, 54, 42];
     state.activeRig = 1;
     state.wakes = [];
     state.rigs.forEach((rig, i) => {
@@ -436,6 +440,8 @@
       rig.tilt = 0;
       rig.wakeTimer = 0;
       rig.steamTimer = i * 0.35;
+      rig.pressure = rigStartP[i];
+      rig.targetPressure = rigStartP[i];
     });
 
     syncHUD();
@@ -517,6 +523,36 @@
       audio.unlock();
       setGateTarget(i, parseFloat(e.target.value), true);
     });
+  });
+
+  function adjustRigPressure(index, delta) {
+    const rig = state.rigs[index];
+    if (!rig) return;
+    audio.unlock();
+    state.activeRig = index;
+    const next = Math.max(0, Math.min(100, rig.targetPressure + delta));
+    rig.targetPressure = next;
+    // Also nudge overall reservoir pressure slightly so the controls feel connected
+    state.pressure = Math.max(0, Math.min(100, state.pressure + delta * 0.18));
+    audio.playClick(delta > 0 ? 1.15 : 0.78);
+    const L = getLayout();
+    addFloatText(
+      width * rig.xNorm,
+      L.waterLevelY - 56,
+      `${delta > 0 ? '+' : ''}${delta}% PSI`,
+      delta > 0 ? '#ff9c42' : '#6fe3ff'
+    );
+    syncHUD();
+  }
+
+  rigDecBtns.forEach((btn, i) => {
+    if (!btn) return;
+    btn.addEventListener('click', () => adjustRigPressure(i, -10));
+  });
+
+  rigIncBtns.forEach((btn, i) => {
+    if (!btn) return;
+    btn.addEventListener('click', () => adjustRigPressure(i, 10));
   });
 
   window.addEventListener('keydown', (e) => {
@@ -995,6 +1031,12 @@
       gateVals[i].textContent = `${Math.round(g.opening)}%`;
       if (!g.jammed && state.dragGate === i) {
         gateSliders[i].value = String(Math.round(g.target));
+      }
+      const rig = state.rigs[i];
+      if (rig && rigPressVals[i]) {
+        const rp = Math.round(rig.pressure);
+        rigPressVals[i].textContent = `${rp}%`;
+        rigPressVals[i].style.color = rp >= 85 ? '#ff727f' : rp >= 68 ? '#ff9c42' : rig.color;
       }
     });
 
@@ -1528,6 +1570,13 @@
         r.tilt *= Math.pow(0.15, dt);
       }
 
+      // Smoothly move each rig's simulated pressure toward its target
+      r.pressure += (r.targetPressure - r.pressure) * Math.min(1, dt * 6);
+      // Slight gentle drift back toward reservoir equilibrium during emergency purge
+      if (state.purgeTimer > 0) {
+        r.targetPressure = Math.max(0, r.targetPressure - 18 * dt);
+      }
+
       // Emit water wake ripples when gliding
       if (Math.abs(r.vx) > 0.025) {
         r.wakeTimer -= dt;
@@ -1611,8 +1660,8 @@
     ctx.lineTo(armHalf, tubeTop + 1);
     ctx.stroke();
 
-    // Compute live differential liquid levels (classic U-tube physics)
-    const pNorm = state.pressure / 100;
+    // Compute live differential liquid levels (classic U-tube physics driven by each rig's own pressure)
+    const pNorm = (typeof rig.pressure === 'number' ? rig.pressure : state.pressure) / 100;
     const flowNorm = state.mode === 'playing' ? gate.flow : 0.3;
     const purgeKick = state.purgeTimer > 0 ? Math.sin(state.time * 28) * 0.16 + 0.22 : 0;
     const slosh =
@@ -1627,9 +1676,9 @@
     const leftY = Math.max(tubeTop + 2.5, Math.min(bendY - 1, midY + diff * maxShift));
     const rightY = Math.max(tubeTop + 2.5, Math.min(bendY - 1, midY - diff * maxShift));
 
-    // Reactive manometer liquid color
-    const isCritical = state.pressure >= 85 || gate.jammed;
-    const isElevated = state.pressure >= 68;
+    // Reactive manometer liquid color (reflects this rig's simulated pressure)
+    const isCritical = pNorm >= 0.85 || gate.jammed;
+    const isElevated = pNorm >= 0.68;
     const fluidColor = isCritical ? '#ff4f5e' : isElevated ? '#ff9c42' : rig.color;
 
     // Glowing liquid column path inside the U-tube
