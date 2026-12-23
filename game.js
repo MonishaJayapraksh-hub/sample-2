@@ -583,6 +583,10 @@
       state.activeRig = idx;
       audio.playClick(0.95 + idx * 0.14);
       showToast(`${state.rigs[idx].label} SELECTED`, 1.1);
+    } else if ((code === 'Equal' || code === 'NumpadAdd') && state.mode === 'playing') {
+      adjustRigPressure(state.activeRig, 5);
+    } else if ((code === 'Minus' || code === 'NumpadSubtract') && state.mode === 'playing') {
+      adjustRigPressure(state.activeRig, -5);
     } else if (code === 'Space') {
       if (state.mode === 'title') {
         startGame();
@@ -620,13 +624,29 @@
       }
     }
 
-    // 1b. Check floating glacier-floe rigs to select directly
+    // 1b. Check floating glacier-floe rig on-canvas -/+ pressure buttons & selection
     const L = getLayout();
     for (let i = 0; i < state.rigs.length; i++) {
       const rig = state.rigs[i];
       const rx = width * rig.xNorm;
-      const ry = L.waterLevelY - 10;
-      if (Math.abs(pos.x - rx) <= 44 && pos.y >= ry - 64 && pos.y <= ry + 26) {
+      const waveAmp = 2.2 + (state.pressure / 100) * 5.8 + (state.purgeTimer > 0 ? 4 : 0);
+      const waterY =
+        L.waterLevelY +
+        Math.sin(rx * 0.025 + state.time * 2.6) * waveAmp +
+        Math.cos(rx * 0.052 - state.time * 1.9) * (waveAmp * 0.45);
+      const bobY = waterY + Math.sin(state.time * 2.2 + rig.bobOffset) * 2.6;
+      const btnY = bobY + 20;
+
+      if (Math.hypot(pos.x - (rx - 28), pos.y - btnY) <= 13) {
+        adjustRigPressure(i, -10);
+        return;
+      }
+      if (Math.hypot(pos.x - (rx + 28), pos.y - btnY) <= 13) {
+        adjustRigPressure(i, 10);
+        return;
+      }
+
+      if (Math.abs(pos.x - rx) <= 44 && pos.y >= bobY - 64 && pos.y <= bobY + 12) {
         state.activeRig = i;
         audio.playClick(0.95 + i * 0.14);
         showToast(`${rig.label} SELECTED`, 1.0);
@@ -1891,6 +1911,48 @@
       ctx.fillText(rig.label, 0, -56 + (isSelected ? -9 : 8));
 
       ctx.restore();
+
+      // Upright on-canvas interactive - / + pressure buttons beneath each floating rig
+      if (state.mode === 'playing') {
+        const btnY = bobY + 20;
+        const rp = Math.round(rig.pressure);
+        const rpColor = rp >= 85 ? '#ff727f' : rp >= 68 ? '#ff9c42' : rig.color;
+
+        ctx.save();
+        // Pill backdrop connecting -  [PSI]  +
+        ctx.fillStyle = 'rgba(7, 19, 28, 0.88)';
+        ctx.strokeStyle = isSelected ? rig.color : 'rgba(148, 204, 224, 0.35)';
+        ctx.lineWidth = isSelected ? 1.5 : 1;
+        ctx.beginPath();
+        ctx.roundRect(rx - 40, btnY - 10, 80, 20, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        // Decrease (-) button
+        ctx.fillStyle = 'rgba(24, 58, 80, 0.95)';
+        ctx.beginPath();
+        ctx.arc(rx - 28, btnY, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#edf6f9';
+        ctx.font = '800 13px "Inter", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('−', rx - 28, btnY + 0.5);
+
+        // Increase (+) button
+        ctx.fillStyle = 'rgba(24, 58, 80, 0.95)';
+        ctx.beginPath();
+        ctx.arc(rx + 28, btnY, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#edf6f9';
+        ctx.fillText('+', rx + 28, btnY + 0.5);
+
+        // Center live pressure readout
+        ctx.fillStyle = rpColor;
+        ctx.font = '800 10px "Inter", system-ui, sans-serif';
+        ctx.fillText(`${rp}%`, rx, btnY + 0.5);
+        ctx.restore();
+      }
     });
   }
 
