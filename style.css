@@ -243,6 +243,79 @@ body {
   color: var(--accent-green);
 }
 
+.balanced-card {
+  min-width: 118px;
+}
+
+.rig-pips {
+  display: flex;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.rig-pip {
+  flex: 1;
+  text-align: center;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-dim);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transition: all 0.2s ease;
+}
+
+.rig-pip.balanced {
+  background: rgba(88, 225, 155, 0.24);
+  border-color: var(--accent-green);
+  color: #dcffec;
+  box-shadow: 0 0 8px rgba(88, 225, 155, 0.4);
+}
+
+/* Live Warnings Strip */
+.hud-warnings {
+  position: absolute;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(92vw, 760px);
+  pointer-events: none;
+  z-index: 12;
+}
+
+.warn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.warn-chip.warn {
+  background: rgba(48, 30, 8, 0.88);
+  border: 1px solid rgba(245, 193, 93, 0.75);
+  color: #ffd98a;
+}
+
+.warn-chip.crit {
+  background: rgba(56, 12, 18, 0.92);
+  border: 1px solid rgba(255, 79, 94, 0.9);
+  color: #ff9aa3;
+  animation: pulseText 0.55s infinite alternate;
+}
+
 .integrity-card {
   min-width: 124px;
   display: flex;
@@ -756,7 +829,7 @@ h2 {
 /* Toast */
 .toast {
   position: absolute;
-  top: 86px;
+  top: 118px;
   left: 50%;
   transform: translateX(-50%);
   padding: 7px 16px;

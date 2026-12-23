@@ -34,6 +34,9 @@
   const hudCountdown = document.getElementById('hudCountdown');
   const timerPill = document.getElementById('timerPill');
   const hudTime = document.getElementById('hudTime');
+  const hudBalanced = document.getElementById('hudBalanced');
+  const balancedPips = Array.from(document.querySelectorAll('#balancedPips .rig-pip'));
+  const hudWarnings = document.getElementById('hudWarnings');
   const integrityPips = Array.from(document.querySelectorAll('#integrityPips .pip'));
 
   const startBest = document.getElementById('startBest');
@@ -614,6 +617,7 @@
     hud.classList.add('hidden');
     controls.classList.add('hidden');
     pauseOverlay.classList.add('hidden');
+    if (hudWarnings) hudWarnings.classList.add('hidden');
     gameOverOverlay.classList.remove('hidden');
 
     if (reason === 'complete') {
@@ -1307,6 +1311,62 @@
     integrityPips.forEach((pip, i) => {
       pip.classList.toggle('active', i < state.integrity);
     });
+
+    // Balanced rigs summary & status pips
+    const balancedCount = state.rigs.filter((r) => r.balanced).length;
+    if (hudBalanced) {
+      hudBalanced.textContent = `${balancedCount} / ${state.rigs.length}`;
+      hudBalanced.style.color = balancedCount === state.rigs.length ? '#58e19b' : '#edf6f9';
+    }
+    balancedPips.forEach((pip, i) => {
+      const rig = state.rigs[i];
+      pip.classList.toggle('balanced', Boolean(rig && rig.balanced));
+    });
+
+    // Live prioritized warnings strip
+    if (hudWarnings) {
+      const warnings = [];
+      if (state.pressure >= 82) {
+        warnings.push({ level: 'crit', text: '⚠ HIGH PRESSURE CRITICAL' });
+      } else if (state.pressure <= 14) {
+        warnings.push({ level: 'crit', text: '⚠ LOW PRESSURE CRITICAL' });
+      } else if (state.pressure >= 68) {
+        warnings.push({ level: 'warn', text: 'PRESSURE ELEVATED' });
+      }
+
+      const blowoutRisk = state.rigs.find((r) => r.pressure >= 85);
+      if (blowoutRisk) {
+        warnings.push({ level: 'crit', text: `⚠ ${blowoutRisk.label} BLOWOUT RISK` });
+      }
+
+      state.gates.forEach((g, i) => {
+        if (g.jammed) {
+          warnings.push({ level: 'crit', text: `⚠ ${GATE_CONFIG[i].name} JAMMED` });
+        }
+      });
+
+      if (state.manifoldLinks.some((l) => l.blocked)) {
+        warnings.push({ level: 'warn', text: 'ICEBERG BLOCKING ROUTE' });
+      }
+
+      if (state.channelBlockage >= 65) {
+        warnings.push({ level: 'warn', text: `CHANNEL ICE ${Math.round(state.channelBlockage)}%` });
+      }
+
+      if (state.timeLeft <= 20 && state.mode === 'playing') {
+        warnings.push({ level: 'crit', text: 'FINAL SECONDS' });
+      }
+
+      if (warnings.length === 0 || state.mode !== 'playing') {
+        hudWarnings.classList.add('hidden');
+      } else {
+        hudWarnings.classList.remove('hidden');
+        hudWarnings.innerHTML = warnings
+          .slice(0, 3)
+          .map((w) => `<span class="warn-chip ${w.level}">${w.text}</span>`)
+          .join('');
+      }
+    }
 
     state.gates.forEach((g, i) => {
       gateVals[i].textContent = `${Math.round(g.opening)}%`;

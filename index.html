@@ -47,6 +47,17 @@
       </div>
 
       <div class="hud-group hud-right">
+        <div class="hud-card balanced-card">
+          <span class="hud-label">BALANCED RIGS</span>
+          <div class="hud-value-row">
+            <span id="hudBalanced" class="hud-value">0 / 3</span>
+          </div>
+          <div class="rig-pips" id="balancedPips">
+            <span class="rig-pip">A</span>
+            <span class="rig-pip">B</span>
+            <span class="rig-pip">C</span>
+          </div>
+        </div>
         <div class="hud-card integrity-card">
           <span class="hud-label">DAM INTEGRITY</span>
           <div class="integrity-pips" id="integrityPips">
@@ -62,6 +73,9 @@
         </div>
       </div>
     </header>
+
+    <!-- Live Warnings Strip (visible during gameplay when alerts are active) -->
+    <div id="hudWarnings" class="hud-warnings hidden" role="alert" aria-live="assertive"></div>
 
     <!-- Bottom Gate Control Console (visible during gameplay) -->
     <section id="controls" class="controls hidden" aria-label="Dam Gate Controls">
