@@ -903,6 +903,86 @@ h2 {
   to { opacity: 1; }
 }
 
+/* Mobile Touch Controls */
+.touch-controls {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: 138px;
+  transform: translateX(-50%);
+  width: min(96vw, 540px);
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  z-index: 14;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.touch-btn,
+.touch-rig-btn {
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(111, 227, 255, 0.42);
+  background: rgba(9, 25, 38, 0.82);
+  color: var(--text-main);
+  font-size: 15px;
+  font-weight: 800;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+
+.touch-psi {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  min-width: 48px;
+  border-color: rgba(245, 193, 93, 0.48);
+  color: #ffe3a8;
+}
+
+.touch-rig-btn {
+  min-width: 36px;
+  height: 36px;
+  font-size: 12px;
+  padding: 0;
+  border-radius: 10px;
+  color: var(--text-dim);
+  border-color: rgba(148, 204, 224, 0.28);
+}
+
+.touch-rig-btn.active {
+  background: rgba(73, 209, 242, 0.28);
+  border-color: var(--accent-ice);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(73, 209, 242, 0.45);
+}
+
+.touch-btn:active,
+.touch-btn.pressed {
+  transform: scale(0.93);
+  background: rgba(34, 86, 114, 0.92);
+  border-color: #ffffff;
+}
+
+@media (max-width: 780px), (pointer: coarse) {
+  .touch-controls {
+    display: flex;
+  }
+}
+
 /* Responsive adjustments */
 @media (max-width: 780px) {
   .hud {

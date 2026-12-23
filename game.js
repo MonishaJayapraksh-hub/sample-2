@@ -9,6 +9,14 @@
 
   const hud = document.getElementById('hud');
   const controls = document.getElementById('controls');
+  const touchControls = document.getElementById('touchControls');
+  const touchLeft = document.getElementById('touchLeft');
+  const touchRight = document.getElementById('touchRight');
+  const touchPressDec = document.getElementById('touchPressDec');
+  const touchPressInc = document.getElementById('touchPressInc');
+  const touchGateDown = document.getElementById('touchGateDown');
+  const touchGateUp = document.getElementById('touchGateUp');
+  const touchRigBtns = Array.from(document.querySelectorAll('.touch-rig-btn'));
   const startOverlay = document.getElementById('startOverlay');
   const pauseOverlay = document.getElementById('pauseOverlay');
   const levelCompleteOverlay = document.getElementById('levelCompleteOverlay');
@@ -721,6 +729,7 @@
     audio.updateAmbient(0, false, false);
     hud.classList.add('hidden');
     controls.classList.add('hidden');
+    if (touchControls) touchControls.classList.add('hidden');
     if (hudWarnings) hudWarnings.classList.add('hidden');
     hideAllOverlays();
     startOverlay.classList.remove('hidden');
@@ -733,6 +742,7 @@
     hideAllOverlays();
     hud.classList.remove('hidden');
     controls.classList.remove('hidden');
+    if (touchControls) touchControls.classList.remove('hidden');
     const lvl = LEVELS[state.levelIndex];
     showToast(`LVL ${state.levelIndex + 1} · ${lvl.name}`, 2.2);
   }
@@ -762,6 +772,7 @@
 
     hud.classList.add('hidden');
     controls.classList.add('hidden');
+    if (touchControls) touchControls.classList.add('hidden');
     if (hudWarnings) hudWarnings.classList.add('hidden');
     hideAllOverlays();
 
@@ -930,6 +941,54 @@
   rigIncBtns.forEach((btn, i) => {
     if (!btn) return;
     btn.addEventListener('click', () => adjustRigPressure(i, 10));
+  });
+
+  // Mobile touch hold bindings for rig movement & gate adjustments
+  function bindTouchHold(el, keyCode) {
+    if (!el) return;
+    const press = (e) => {
+      e.preventDefault();
+      audio.unlock();
+      state.keys[keyCode] = true;
+      el.classList.add('pressed');
+    };
+    const release = () => {
+      state.keys[keyCode] = false;
+      el.classList.remove('pressed');
+    };
+    el.addEventListener('pointerdown', press);
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+    el.addEventListener('pointerleave', release);
+  }
+
+  bindTouchHold(touchLeft, 'ArrowLeft');
+  bindTouchHold(touchRight, 'ArrowRight');
+  bindTouchHold(touchGateUp, 'ArrowUp');
+  bindTouchHold(touchGateDown, 'ArrowDown');
+
+  if (touchPressDec) {
+    touchPressDec.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      adjustRigPressure(state.activeRig, -10);
+    });
+  }
+  if (touchPressInc) {
+    touchPressInc.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      adjustRigPressure(state.activeRig, 10);
+    });
+  }
+  touchRigBtns.forEach((btn) => {
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      audio.unlock();
+      const idx = parseInt(btn.dataset.rig || '0', 10);
+      state.activeRig = idx;
+      audio.playClick(0.95 + idx * 0.14);
+      showToast(`${state.rigs[idx].label} SELECTED`, 0.9);
+      syncHUD();
+    });
   });
 
   window.addEventListener('keydown', (e) => {
@@ -1540,6 +1599,10 @@
     balancedPips.forEach((pip, i) => {
       const rig = state.rigs[i];
       pip.classList.toggle('balanced', Boolean(rig && rig.balanced));
+    });
+
+    touchRigBtns.forEach((btn, i) => {
+      btn.classList.toggle('active', i === state.activeRig);
     });
 
     // Live prioritized warnings strip

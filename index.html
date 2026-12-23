@@ -142,6 +142,25 @@
       </button>
     </section>
 
+    <!-- Mobile Touch Controls (shown on touch devices & compact screens) -->
+    <div id="touchControls" class="touch-controls hidden" aria-label="Touch Controls">
+      <div class="touch-group">
+        <button id="touchLeft" class="touch-btn" type="button" aria-label="Move active rig left">◀</button>
+        <button id="touchRight" class="touch-btn" type="button" aria-label="Move active rig right">▶</button>
+      </div>
+      <div class="touch-group touch-rigs" role="group" aria-label="Select Rig">
+        <button class="touch-rig-btn" type="button" data-rig="0">A</button>
+        <button class="touch-rig-btn active" type="button" data-rig="1">B</button>
+        <button class="touch-rig-btn" type="button" data-rig="2">C</button>
+      </div>
+      <div class="touch-group">
+        <button id="touchPressDec" class="touch-btn touch-psi" type="button" aria-label="Decrease active rig pressure">−PSI</button>
+        <button id="touchPressInc" class="touch-btn touch-psi" type="button" aria-label="Increase active rig pressure">+PSI</button>
+        <button id="touchGateDown" class="touch-btn" type="button" aria-label="Lower active gate">▼</button>
+        <button id="touchGateUp" class="touch-btn" type="button" aria-label="Raise active gate">▲</button>
+      </div>
+    </div>
+
     <!-- Start Overlay -->
     <div id="startOverlay" class="overlay">
       <div class="modal-card">
