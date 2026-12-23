@@ -160,9 +160,9 @@
       calveInterval: 10.5,
       startBlockage: 20,
       icebergs: [
-        { xNorm: 0.34, vx: 0.052, halfW: 22, height: 42 },
-        { xNorm: 0.54, vx: -0.048, halfW: 20, height: 36 },
-        { xNorm: 0.70, vx: -0.054, halfW: 24, height: 46 },
+        { xNorm: 0.39, vx: 0.052, halfW: 22, height: 42 },
+        { xNorm: 0.61, vx: -0.048, halfW: 20, height: 36 },
+        { xNorm: 0.80, vx: -0.054, halfW: 22, height: 44 },
       ],
     },
     {
@@ -176,9 +176,9 @@
       calveInterval: 8.5,
       startBlockage: 26,
       icebergs: [
-        { xNorm: 0.32, vx: 0.068, halfW: 23, height: 44 },
-        { xNorm: 0.52, vx: 0.062, halfW: 21, height: 39 },
-        { xNorm: 0.71, vx: -0.070, halfW: 25, height: 48 },
+        { xNorm: 0.19, vx: 0.068, halfW: 20, height: 42 },
+        { xNorm: 0.39, vx: 0.062, halfW: 21, height: 39 },
+        { xNorm: 0.61, vx: -0.070, halfW: 22, height: 46 },
       ],
     },
     {
@@ -192,10 +192,10 @@
       calveInterval: 7.0,
       startBlockage: 30,
       icebergs: [
-        { xNorm: 0.28, vx: 0.086, halfW: 20, height: 40 },
-        { xNorm: 0.44, vx: -0.080, halfW: 21, height: 42 },
-        { xNorm: 0.60, vx: 0.084, halfW: 22, height: 44 },
-        { xNorm: 0.75, vx: -0.090, halfW: 23, height: 46 },
+        { xNorm: 0.19, vx: 0.086, halfW: 19, height: 40 },
+        { xNorm: 0.39, vx: -0.080, halfW: 20, height: 42 },
+        { xNorm: 0.61, vx: 0.084, halfW: 20, height: 44 },
+        { xNorm: 0.80, vx: -0.090, halfW: 20, height: 46 },
       ],
     },
   ];
