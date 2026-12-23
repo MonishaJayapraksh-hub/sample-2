@@ -784,9 +784,15 @@ h2 {
 
 .btn-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 10px;
   margin-top: 8px;
+}
+
+.victory-card {
+  border-color: rgba(88, 225, 155, 0.55);
+  box-shadow: 0 20px 58px rgba(0, 0, 0, 0.5), 0 0 36px rgba(88, 225, 155, 0.18);
 }
 
 .best-line {

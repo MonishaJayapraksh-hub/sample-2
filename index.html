@@ -69,6 +69,7 @@
         </div>
         <div class="hud-actions">
           <button id="muteBtn" class="icon-btn" title="Toggle Sound (M)" aria-label="Toggle Sound">🔊</button>
+          <button id="restartHudBtn" class="icon-btn" title="Restart Level (R)" aria-label="Restart Level">↻</button>
           <button id="pauseBtn" class="icon-btn" title="Pause (P)" aria-label="Pause Game">⏸</button>
         </div>
       </div>
@@ -191,6 +192,77 @@
         <div class="btn-row">
           <button id="resumeBtn" class="primary-btn" type="button">Resume</button>
           <button id="restartPauseBtn" class="secondary-btn" type="button">Restart</button>
+          <button id="pauseMenuBtn" class="secondary-btn" type="button">Menu</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Level Complete Overlay (Levels 1–4) -->
+    <div id="levelCompleteOverlay" class="overlay hidden">
+      <div class="modal-card compact">
+        <div class="eyebrow success">LEVEL COMPLETE</div>
+        <h2 id="lcTitle">Fjord Stabilized</h2>
+        <p id="lcDesc" class="subtitle small">
+          All floating rigs balanced before fjord routes froze over.
+        </p>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">SCORE</span>
+            <span id="lcScore" class="stat-val">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">BEST</span>
+            <span id="lcBest" class="stat-val accent">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">TIME LEFT</span>
+            <span id="lcTime" class="stat-val">00:00</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">ICE CLEARED</span>
+            <span id="lcIce" class="stat-val">0</span>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button id="nextLevelBtn" class="primary-btn" type="button">Next Level</button>
+          <button id="lcReplayBtn" class="secondary-btn" type="button">Replay</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Campaign Victory Overlay (Level 5 Complete) -->
+    <div id="victoryOverlay" class="overlay hidden">
+      <div class="modal-card compact victory-card">
+        <div class="eyebrow success">ALL 5 LEVELS CLEARED</div>
+        <h2>Grand Fjord Victory!</h2>
+        <p class="subtitle small">
+          You mastered every glacial surge and kept the hydro network balanced across all five fjords.
+        </p>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">FINAL SCORE</span>
+            <span id="vicScore" class="stat-val">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">BEST</span>
+            <span id="vicBest" class="stat-val accent">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">TIME LEFT</span>
+            <span id="vicTime" class="stat-val">00:00</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">ICE CLEARED</span>
+            <span id="vicIce" class="stat-val">0</span>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button id="vicPlayAgainBtn" class="primary-btn" type="button">Play Again</button>
+          <button id="vicMenuBtn" class="secondary-btn" type="button">Levels</button>
         </div>
       </div>
     </div>
@@ -224,8 +296,8 @@
         </div>
 
         <div class="btn-row">
-          <button id="nextLevelBtn" class="primary-btn hidden" type="button">Next Level</button>
-          <button id="retryBtn" class="primary-btn" type="button">Play Again</button>
+          <button id="retryBtn" class="primary-btn" type="button">Retry Level</button>
+          <button id="goMenuBtn" class="secondary-btn" type="button">Menu</button>
         </div>
       </div>
     </div>

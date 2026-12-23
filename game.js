@@ -11,16 +11,36 @@
   const controls = document.getElementById('controls');
   const startOverlay = document.getElementById('startOverlay');
   const pauseOverlay = document.getElementById('pauseOverlay');
+  const levelCompleteOverlay = document.getElementById('levelCompleteOverlay');
+  const victoryOverlay = document.getElementById('victoryOverlay');
   const gameOverOverlay = document.getElementById('gameOverOverlay');
   const toastEl = document.getElementById('toast');
 
   const startBtn = document.getElementById('startBtn');
   const resumeBtn = document.getElementById('resumeBtn');
   const restartPauseBtn = document.getElementById('restartPauseBtn');
+  const pauseMenuBtn = document.getElementById('pauseMenuBtn');
+  const restartHudBtn = document.getElementById('restartHudBtn');
   const nextLevelBtn = document.getElementById('nextLevelBtn');
+  const lcReplayBtn = document.getElementById('lcReplayBtn');
+  const vicPlayAgainBtn = document.getElementById('vicPlayAgainBtn');
+  const vicMenuBtn = document.getElementById('vicMenuBtn');
   const retryBtn = document.getElementById('retryBtn');
+  const goMenuBtn = document.getElementById('goMenuBtn');
   const startLevelName = document.getElementById('startLevelName');
   const levelBtns = Array.from(document.querySelectorAll('.lvl-btn'));
+
+  const lcTitle = document.getElementById('lcTitle');
+  const lcDesc = document.getElementById('lcDesc');
+  const lcScore = document.getElementById('lcScore');
+  const lcBest = document.getElementById('lcBest');
+  const lcTime = document.getElementById('lcTime');
+  const lcIce = document.getElementById('lcIce');
+
+  const vicScore = document.getElementById('vicScore');
+  const vicBest = document.getElementById('vicBest');
+  const vicTime = document.getElementById('vicTime');
+  const vicIce = document.getElementById('vicIce');
   const muteBtn = document.getElementById('muteBtn');
   const pauseBtn = document.getElementById('pauseBtn');
   const purgeBtn = document.getElementById('purgeBtn');
@@ -688,13 +708,29 @@
     }
   }
 
+  function hideAllOverlays() {
+    startOverlay.classList.add('hidden');
+    pauseOverlay.classList.add('hidden');
+    if (levelCompleteOverlay) levelCompleteOverlay.classList.add('hidden');
+    if (victoryOverlay) victoryOverlay.classList.add('hidden');
+    gameOverOverlay.classList.add('hidden');
+  }
+
+  function showMenu() {
+    state.mode = 'title';
+    audio.updateAmbient(0, false, false);
+    hud.classList.add('hidden');
+    controls.classList.add('hidden');
+    if (hudWarnings) hudWarnings.classList.add('hidden');
+    hideAllOverlays();
+    startOverlay.classList.remove('hidden');
+  }
+
   function startGame() {
     audio.unlock();
     resetGame();
     state.mode = 'playing';
-    startOverlay.classList.add('hidden');
-    pauseOverlay.classList.add('hidden');
-    gameOverOverlay.classList.add('hidden');
+    hideAllOverlays();
     hud.classList.remove('hidden');
     controls.classList.remove('hidden');
     const lvl = LEVELS[state.levelIndex];
@@ -713,18 +749,21 @@
   }
 
   function endGame(reason) {
-    state.mode = 'gameover';
+    const won = reason === 'complete' || reason === 'all_balanced';
+    const isFinalVictory = won && state.levelIndex >= LEVELS.length - 1;
+    state.mode = won ? (isFinalVictory ? 'victory' : 'level_complete') : 'gameover';
+
     audio.updateAmbient(0, false, false);
-    if (reason === 'complete' || reason === 'all_balanced') {
+    if (won) {
       audio.playBalance();
     } else {
       audio.playDamage();
     }
+
     hud.classList.add('hidden');
     controls.classList.add('hidden');
-    pauseOverlay.classList.add('hidden');
     if (hudWarnings) hudWarnings.classList.add('hidden');
-    gameOverOverlay.classList.remove('hidden');
+    hideAllOverlays();
 
     if (reason === 'all_balanced') {
       const timeBonus = Math.round(state.timeLeft) * 15;
@@ -739,20 +778,33 @@
       state.best = roundedScore;
       localStorage.setItem(BEST_KEY, String(state.best));
     }
+    startBest.textContent = state.best.toLocaleString();
 
-    if (reason === 'all_balanced') {
-      failTag.textContent = 'VICTORY';
-      failTag.classList.remove('danger');
-      failTag.classList.add('success');
-      failTitle.textContent = 'All Rigs Balanced!';
-      failDesc.textContent = `Every U-tube locked equal before fjord routes froze over (${formatTime(state.timeLeft)} left).`;
-    } else if (reason === 'complete') {
-      failTag.textContent = 'SHIFT COMPLETE';
-      failTag.classList.remove('danger');
-      failTag.classList.add('success');
-      failTitle.textContent = 'Fjord Stabilized';
-      failDesc.textContent = `Countdown reached 00:00 with ${state.integrity} integrity remaining (+${state.integrity * 500} bonus).`;
-    } else if (reason === 'blocked') {
+    if (isFinalVictory && victoryOverlay) {
+      vicScore.textContent = roundedScore.toLocaleString();
+      vicBest.textContent = state.best.toLocaleString();
+      vicTime.textContent = formatTime(state.timeLeft);
+      vicIce.textContent = String(state.iceCleared);
+      victoryOverlay.classList.remove('hidden');
+      return;
+    }
+
+    if (won && levelCompleteOverlay) {
+      lcTitle.textContent = reason === 'all_balanced' ? `Level ${state.levelIndex + 1} Balanced!` : `Level ${state.levelIndex + 1} Complete!`;
+      lcDesc.textContent =
+        reason === 'all_balanced'
+          ? `All 3 U-tubes held equal with ${formatTime(state.timeLeft)} remaining.`
+          : `Countdown reached 00:00 with ${state.integrity} integrity remaining.`;
+      lcScore.textContent = roundedScore.toLocaleString();
+      lcBest.textContent = state.best.toLocaleString();
+      lcTime.textContent = formatTime(state.timeLeft);
+      lcIce.textContent = String(state.iceCleared);
+      levelCompleteOverlay.classList.remove('hidden');
+      return;
+    }
+
+    gameOverOverlay.classList.remove('hidden');
+    if (reason === 'blocked') {
       failTag.textContent = 'CHANNEL FROZEN';
       failTag.classList.remove('success');
       failTag.classList.add('danger');
@@ -772,15 +824,8 @@
       failDesc.textContent = 'Reservoir pressure dropped too low to drive the fjord turbines.';
     }
 
-    const won = reason === 'all_balanced' || reason === 'complete';
-    if (nextLevelBtn) {
-      const hasNext = won && state.levelIndex < LEVELS.length - 1;
-      nextLevelBtn.classList.toggle('hidden', !hasNext);
-    }
-
     finalScore.textContent = roundedScore.toLocaleString();
     finalBest.textContent = state.best.toLocaleString();
-    startBest.textContent = state.best.toLocaleString();
     finalTime.textContent = formatTime(state.elapsed);
     finalIce.textContent = String(state.iceCleared);
   }
@@ -790,6 +835,17 @@
   // ---------------------------------------------------------------------------
   startBtn.addEventListener('click', startGame);
   retryBtn.addEventListener('click', startGame);
+  if (restartHudBtn) restartHudBtn.addEventListener('click', startGame);
+  if (pauseMenuBtn) pauseMenuBtn.addEventListener('click', showMenu);
+  if (lcReplayBtn) lcReplayBtn.addEventListener('click', startGame);
+  if (goMenuBtn) goMenuBtn.addEventListener('click', showMenu);
+  if (vicPlayAgainBtn) {
+    vicPlayAgainBtn.addEventListener('click', () => {
+      selectLevel(0);
+      startGame();
+    });
+  }
+  if (vicMenuBtn) vicMenuBtn.addEventListener('click', showMenu);
   if (nextLevelBtn) {
     nextLevelBtn.addEventListener('click', () => {
       selectLevel(state.levelIndex + 1);
@@ -892,6 +948,8 @@
 
     if (code === 'KeyP' || code === 'Escape') {
       if (state.mode === 'playing' || state.mode === 'paused') togglePause();
+    } else if (code === 'KeyR' && (state.mode === 'playing' || state.mode === 'paused')) {
+      startGame();
     } else if (code === 'KeyM') {
       const muted = audio.toggleMute();
       muteBtn.textContent = muted ? '🔇' : '🔊';
