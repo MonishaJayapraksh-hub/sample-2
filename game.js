@@ -977,7 +977,8 @@
     const L = getLayout();
 
     drawSkyAndAurora();
-    drawMountains();
+    drawArcticMountainsAndGlaciers();
+    drawNarrowChannelWater(L);
     drawReservoir(L);
     drawIceFloes();
     drawDamStructure(L);
@@ -992,10 +993,11 @@
   }
 
   function drawSkyAndAurora() {
-    const grad = ctx.createLinearGradient(0, 0, 0, height * 0.55);
-    grad.addColorStop(0, '#071422');
-    grad.addColorStop(0.5, '#0f293c');
-    grad.addColorStop(1, '#204659');
+    const grad = ctx.createLinearGradient(0, 0, 0, height * 0.56);
+    grad.addColorStop(0, '#05101d');
+    grad.addColorStop(0.38, '#0c2538');
+    grad.addColorStop(0.75, '#194156');
+    grad.addColorStop(1, '#2b5d72');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
@@ -1008,26 +1010,50 @@
       ctx.fill();
     }
 
+    // Crisp Arctic moon glow above the glacier saddle
+    const moonX = width * 0.51;
+    const moonY = height * 0.13;
+    const halo = ctx.createRadialGradient(moonX, moonY, 6, moonX, moonY, width * 0.12);
+    halo.addColorStop(0, 'rgba(224, 248, 255, 0.32)');
+    halo.addColorStop(0.45, 'rgba(130, 212, 240, 0.1)');
+    halo.addColorStop(1, 'rgba(130, 212, 240, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, width * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(235, 250, 255, 0.9)';
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, Math.max(10, Math.min(18, width * 0.013)), 0, Math.PI * 2);
+    ctx.fill();
+
     // Nordic Aurora ribbons
     ctx.save();
-    for (let b = 0; b < 2; b++) {
+    for (let b = 0; b < 3; b++) {
       ctx.beginPath();
-      const baseY = height * (0.14 + b * 0.06);
+      const baseY = height * (0.11 + b * 0.055);
       ctx.moveTo(0, baseY);
-      for (let x = 0; x <= width; x += 28) {
+      for (let x = 0; x <= width; x += 26) {
         const y =
           baseY +
-          Math.sin(x * 0.004 + state.time * 0.35 + b * 2) * 24 +
-          Math.cos(x * 0.008 - state.time * 0.22) * 12;
+          Math.sin(x * 0.0042 + state.time * (0.28 + b * 0.06) + b * 2.1) * (22 + b * 4) +
+          Math.cos(x * 0.009 - state.time * 0.2 + b) * 10;
         ctx.lineTo(x, y);
       }
-      ctx.lineTo(width, baseY + 60);
-      ctx.lineTo(0, baseY + 60);
+      ctx.lineTo(width, baseY + 68);
+      ctx.lineTo(0, baseY + 68);
       ctx.closePath();
 
-      const ag = ctx.createLinearGradient(0, baseY - 25, 0, baseY + 65);
+      const ag = ctx.createLinearGradient(0, baseY - 26, 0, baseY + 68);
       ag.addColorStop(0, 'rgba(72, 232, 180, 0)');
-      ag.addColorStop(0.5, b === 0 ? 'rgba(72, 232, 180, 0.13)' : 'rgba(90, 200, 255, 0.09)');
+      ag.addColorStop(
+        0.5,
+        b === 0
+          ? 'rgba(72, 232, 185, 0.16)'
+          : b === 1
+          ? 'rgba(92, 206, 255, 0.11)'
+          : 'rgba(130, 170, 255, 0.07)'
+      );
       ag.addColorStop(1, 'rgba(72, 232, 180, 0)');
       ctx.fillStyle = ag;
       ctx.fill();
@@ -1035,99 +1061,356 @@
     ctx.restore();
   }
 
-  function drawMountains() {
-    // Distant range
-    ctx.fillStyle = '#0f2636';
+  function drawArcticMountainsAndGlaciers() {
+    // 1. Far misty Arctic range
+    const farPts = [
+      [0.0, 0.28], [0.09, 0.17], [0.19, 0.24], [0.31, 0.13], [0.40, 0.22],
+      [0.48, 0.18], [0.56, 0.21], [0.67, 0.12], [0.78, 0.23], [0.89, 0.15], [1.0, 0.26],
+    ];
+    const farGrad = ctx.createLinearGradient(0, height * 0.12, 0, height * 0.42);
+    farGrad.addColorStop(0, '#2a4c60');
+    farGrad.addColorStop(1, '#122b3d');
+    ctx.fillStyle = farGrad;
     ctx.beginPath();
-    ctx.moveTo(0, height * 0.45);
-    const farPeaks = [0, 0.14, 0.28, 0.44, 0.6, 0.75, 0.88, 1];
-    const farH = [0.22, 0.13, 0.25, 0.16, 0.24, 0.12, 0.21, 0.25];
-    for (let i = 0; i < farPeaks.length; i++) {
-      ctx.lineTo(width * farPeaks[i], height * farH[i]);
-    }
-    ctx.lineTo(width, height * 0.5);
+    ctx.moveTo(0, height * 0.44);
+    farPts.forEach(([px, py]) => ctx.lineTo(width * px, height * py));
+    ctx.lineTo(width, height * 0.44);
     ctx.closePath();
     ctx.fill();
 
-    // Snow caps
-    ctx.fillStyle = 'rgba(214, 240, 250, 0.22)';
-    for (const idx of [1, 3, 5]) {
-      const px = width * farPeaks[idx];
-      const py = height * farH[idx];
+    // Sunlit/moonlit snow ridges on distant peaks
+    for (let i = 1; i < farPts.length - 1; i += 2) {
+      const [px, py] = farPts[i];
+      const [lx, ly] = farPts[i - 1];
+      const [rx, ry] = farPts[i + 1];
+      const cx = width * px;
+      const cy = height * py;
+      // Bright snow slope (right side catching moonlight)
+      ctx.fillStyle = 'rgba(220, 244, 255, 0.32)';
       ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(px - width * 0.045, py + height * 0.055);
-      ctx.lineTo(px - width * 0.01, py + height * 0.042);
-      ctx.lineTo(px + width * 0.038, py + height * 0.058);
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + (width * rx - cx) * 0.58, cy + (height * ry - cy) * 0.58);
+      ctx.lineTo(cx + width * 0.01, cy + height * 0.09);
+      ctx.closePath();
+      ctx.fill();
+      // Shaded blue-slate slope (left side)
+      ctx.fillStyle = 'rgba(130, 185, 212, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx - (cx - width * lx) * 0.5, cy + (height * ly - cy) * 0.5);
+      ctx.lineTo(cx + width * 0.01, cy + height * 0.09);
       ctx.closePath();
       ctx.fill();
     }
 
-    // Steep Fjord Cliff Walls (left & right framing the dam)
-    ctx.fillStyle = '#12202b';
+    // 2. Central Tidewater Glacier cascading down between the snowy peaks
+    const glTopY = height * 0.21;
+    const glBaseY = height * 0.365;
+    const glGrad = ctx.createLinearGradient(0, glTopY, 0, glBaseY);
+    glGrad.addColorStop(0, '#dff7ff');
+    glGrad.addColorStop(0.42, '#8ed8f2');
+    glGrad.addColorStop(0.78, '#4199be');
+    glGrad.addColorStop(1, '#226587');
+
+    ctx.fillStyle = glGrad;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.39, glBaseY);
+    ctx.lineTo(width * 0.43, height * 0.24);
+    ctx.lineTo(width * 0.48, glTopY);
+    ctx.lineTo(width * 0.54, height * 0.22);
+    ctx.lineTo(width * 0.59, height * 0.27);
+    ctx.lineTo(width * 0.62, glBaseY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Faceted glacier ice faces & crevasses
+    const crevasses = [0.43, 0.465, 0.495, 0.525, 0.555, 0.585];
+    for (let i = 0; i < crevasses.length; i++) {
+      const topX = width * (0.44 + i * 0.024);
+      const botX = width * crevasses[i];
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(230, 250, 255, 0.28)' : 'rgba(24, 92, 128, 0.24)';
+      ctx.beginPath();
+      ctx.moveTo(topX, glTopY + 14 + (i % 2) * 8);
+      ctx.lineTo(topX + width * 0.018, glTopY + 18);
+      ctx.lineTo(botX + width * 0.022, glBaseY);
+      ctx.lineTo(botX, glBaseY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(20, 72, 102, 0.36)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(topX + 4, glTopY + 20 + (i % 3) * 6);
+      ctx.lineTo(botX + 6, glBaseY - 4);
+      ctx.stroke();
+    }
+
+    // Calving ice wall front edge along water horizon
+    ctx.fillStyle = 'rgba(210, 245, 255, 0.65)';
+    ctx.fillRect(width * 0.39, glBaseY - 4, width * 0.23, 5);
+
+    // 3. Soft valley mist band drifting across base of glacier
+    const mistDrift = Math.sin(state.time * 0.18) * width * 0.02;
+    const mistGrad = ctx.createLinearGradient(0, height * 0.28, 0, height * 0.42);
+    mistGrad.addColorStop(0, 'rgba(182, 226, 242, 0)');
+    mistGrad.addColorStop(0.5, 'rgba(182, 226, 242, 0.16)');
+    mistGrad.addColorStop(1, 'rgba(182, 226, 242, 0)');
+    ctx.fillStyle = mistGrad;
+    ctx.fillRect(mistDrift - 30, height * 0.28, width + 60, height * 0.14);
+
+    // 4. Midground snowy headlands forming the narrowing upper fjord channel
+    // Left headland + hanging side glacier
+    const leftRock = ctx.createLinearGradient(0, height * 0.18, width * 0.36, height * 0.42);
+    leftRock.addColorStop(0, '#182b3a');
+    leftRock.addColorStop(1, '#0e1d29');
+    ctx.fillStyle = leftRock;
+    ctx.beginPath();
+    ctx.moveTo(0, height * 0.22);
+    ctx.lineTo(width * 0.14, height * 0.17);
+    ctx.lineTo(width * 0.26, height * 0.25);
+    ctx.lineTo(width * 0.37, height * 0.31);
+    ctx.lineTo(width * 0.43, height * 0.355);
+    ctx.lineTo(width * 0.34, height * 0.43);
+    ctx.lineTo(0, height * 0.45);
+    ctx.closePath();
+    ctx.fill();
+
+    // Left snow blanket & side glacier tongue
+    ctx.fillStyle = 'rgba(214, 240, 252, 0.46)';
+    ctx.beginPath();
+    ctx.moveTo(width * 0.14, height * 0.17);
+    ctx.lineTo(width * 0.26, height * 0.25);
+    ctx.lineTo(width * 0.34, height * 0.31);
+    ctx.lineTo(width * 0.22, height * 0.29);
+    ctx.lineTo(width * 0.12, height * 0.24);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(130, 212, 238, 0.52)';
+    ctx.beginPath();
+    ctx.moveTo(width * 0.22, height * 0.26);
+    ctx.lineTo(width * 0.29, height * 0.29);
+    ctx.lineTo(width * 0.38, height * 0.348);
+    ctx.lineTo(width * 0.33, height * 0.352);
+    ctx.closePath();
+    ctx.fill();
+
+    // Right headland + hanging side glacier
+    const rightRock = ctx.createLinearGradient(width, height * 0.18, width * 0.64, height * 0.42);
+    rightRock.addColorStop(0, '#162836');
+    rightRock.addColorStop(1, '#0c1b26');
+    ctx.fillStyle = rightRock;
+    ctx.beginPath();
+    ctx.moveTo(width, height * 0.20);
+    ctx.lineTo(width * 0.85, height * 0.16);
+    ctx.lineTo(width * 0.72, height * 0.25);
+    ctx.lineTo(width * 0.61, height * 0.315);
+    ctx.lineTo(width * 0.57, height * 0.355);
+    ctx.lineTo(width * 0.66, height * 0.43);
+    ctx.lineTo(width, height * 0.45);
+    ctx.closePath();
+    ctx.fill();
+
+    // Right snow blanket & side glacier tongue
+    ctx.fillStyle = 'rgba(214, 240, 252, 0.48)';
+    ctx.beginPath();
+    ctx.moveTo(width * 0.85, height * 0.16);
+    ctx.lineTo(width * 0.72, height * 0.25);
+    ctx.lineTo(width * 0.66, height * 0.305);
+    ctx.lineTo(width * 0.76, height * 0.285);
+    ctx.lineTo(width * 0.88, height * 0.23);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(122, 206, 236, 0.48)';
+    ctx.beginPath();
+    ctx.moveTo(width * 0.77, height * 0.265);
+    ctx.lineTo(width * 0.70, height * 0.295);
+    ctx.lineTo(width * 0.62, height * 0.348);
+    ctx.lineTo(width * 0.67, height * 0.352);
+    ctx.closePath();
+    ctx.fill();
+
+    // 5. Steep Foreground Fjord Cliff Walls (framing the entire narrow gorge)
+    const cliffL = ctx.createLinearGradient(0, height * 0.22, width * 0.18, height);
+    cliffL.addColorStop(0, '#142533');
+    cliffL.addColorStop(0.5, '#0d1a24');
+    cliffL.addColorStop(1, '#081118');
+    ctx.fillStyle = cliffL;
     ctx.beginPath();
     ctx.moveTo(0, height * 0.18);
-    ctx.lineTo(width * 0.11, height * 0.28);
-    ctx.lineTo(width * 0.18, height * 0.46);
-    ctx.lineTo(width * 0.15, height);
+    ctx.lineTo(width * 0.085, height * 0.24);
+    ctx.lineTo(width * 0.13, height * 0.35);
+    ctx.lineTo(width * 0.17, height * 0.47);
+    ctx.lineTo(width * 0.14, height * 0.74);
+    ctx.lineTo(width * 0.11, height);
     ctx.lineTo(0, height);
     ctx.closePath();
     ctx.fill();
 
+    const cliffR = ctx.createLinearGradient(width, height * 0.2, width * 0.82, height);
+    cliffR.addColorStop(0, '#122230');
+    cliffR.addColorStop(0.5, '#0b1822');
+    cliffR.addColorStop(1, '#071016');
+    ctx.fillStyle = cliffR;
     ctx.beginPath();
     ctx.moveTo(width, height * 0.16);
-    ctx.lineTo(width * 0.89, height * 0.27);
-    ctx.lineTo(width * 0.82, height * 0.46);
-    ctx.lineTo(width * 0.85, height);
+    ctx.lineTo(width * 0.915, height * 0.23);
+    ctx.lineTo(width * 0.87, height * 0.34);
+    ctx.lineTo(width * 0.83, height * 0.47);
+    ctx.lineTo(width * 0.86, height * 0.74);
+    ctx.lineTo(width * 0.89, height);
     ctx.lineTo(width, height);
     ctx.closePath();
     ctx.fill();
 
-    // Subtle cliff rim highlights
-    ctx.strokeStyle = 'rgba(130, 198, 224, 0.18)';
-    ctx.lineWidth = 2;
+    // Snow ledges & icy rim highlights on foreground cliffs
+    ctx.strokeStyle = 'rgba(182, 228, 245, 0.28)';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(0, height * 0.18);
-    ctx.lineTo(width * 0.11, height * 0.28);
-    ctx.lineTo(width * 0.18, height * 0.46);
+    ctx.lineTo(width * 0.085, height * 0.24);
+    ctx.lineTo(width * 0.13, height * 0.35);
+    ctx.lineTo(width * 0.17, height * 0.47);
     ctx.stroke();
 
     ctx.beginPath();
     ctx.moveTo(width, height * 0.16);
-    ctx.lineTo(width * 0.89, height * 0.27);
-    ctx.lineTo(width * 0.82, height * 0.46);
+    ctx.lineTo(width * 0.915, height * 0.23);
+    ctx.lineTo(width * 0.87, height * 0.34);
+    ctx.lineTo(width * 0.83, height * 0.47);
     ctx.stroke();
+
+    // Vertical glacial rock striations on canyon walls
+    ctx.strokeStyle = 'rgba(120, 178, 206, 0.09)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 5; i++) {
+      const lx = width * (0.025 + i * 0.024);
+      ctx.beginPath();
+      ctx.moveTo(lx, height * (0.28 + i * 0.04));
+      ctx.lineTo(lx + width * 0.014, height * (0.58 + i * 0.06));
+      ctx.stroke();
+
+      const rx = width * (0.975 - i * 0.024);
+      ctx.beginPath();
+      ctx.moveTo(rx, height * (0.26 + i * 0.04));
+      ctx.lineTo(rx - width * 0.014, height * (0.56 + i * 0.06));
+      ctx.stroke();
+    }
+  }
+
+  function drawNarrowChannelWater(L) {
+    // Distant glacial fjord channel narrowing between the headlands toward the glacier
+    const topY = height * 0.35;
+    const botY = Math.max(L.waterLevelY + 12, height * 0.44);
+    const chGrad = ctx.createLinearGradient(0, topY, 0, botY);
+    chGrad.addColorStop(0, '#2a7f9e');
+    chGrad.addColorStop(0.55, '#195f7d');
+    chGrad.addColorStop(1, '#0f3f57');
+
+    ctx.fillStyle = chGrad;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.40, topY);
+    ctx.lineTo(width * 0.60, topY);
+    ctx.lineTo(width * 0.86, botY);
+    ctx.lineTo(width * 0.14, botY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Animated moon/aurora reflection path rippling down the narrow channel
+    ctx.save();
+    for (let i = 0; i < 9; i++) {
+      const t = i / 9;
+      const y = topY + t * (botY - topY);
+      const halfW = (width * 0.02 + t * width * 0.065) * (0.75 + 0.25 * Math.sin(state.time * 2.2 + i * 1.4));
+      const shiftX = Math.sin(state.time * 1.6 + i * 0.9) * (6 + t * 14);
+      ctx.fillStyle = i % 2 === 0
+        ? `rgba(195, 244, 255, ${0.18 - t * 0.08})`
+        : `rgba(92, 232, 192, ${0.14 - t * 0.06})`;
+      ctx.fillRect(width * 0.5 + shiftX - halfW, y, halfW * 2, 2 + t * 2);
+    }
+
+    // Distant drifting brash icebergs floating down the narrow channel
+    for (let i = 0; i < 5; i++) {
+      const progress = ((state.time * 0.04 + i * 0.21) % 1);
+      const y = topY + 6 + progress * (Math.max(8, L.waterLevelY - topY - 10));
+      const laneOffset = Math.sin(i * 2.7) * (0.045 + progress * 0.16);
+      const bx = width * (0.5 + laneOffset) + Math.sin(state.time * 1.2 + i) * 4;
+      const bw = 6 + progress * 14;
+      const bh = 2.5 + progress * 4.5;
+      ctx.fillStyle = `rgba(218, 246, 255, ${0.35 + progress * 0.45})`;
+      ctx.beginPath();
+      ctx.moveTo(bx - bw * 0.5, y);
+      ctx.lineTo(bx - bw * 0.2, y - bh);
+      ctx.lineTo(bx + bw * 0.25, y - bh * 0.65);
+      ctx.lineTo(bx + bw * 0.5, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Channel shoreline foam gently pulsing along the converging headlands
+    ctx.strokeStyle = 'rgba(204, 244, 255, 0.26)';
+    ctx.lineWidth = 1.6;
+    const foamShift = Math.sin(state.time * 2.4) * 2.5;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.405 + foamShift, topY + 2);
+    ctx.lineTo(width * 0.16 + foamShift * 1.5, botY - 4);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(width * 0.595 - foamShift, topY + 2);
+    ctx.lineTo(width * 0.84 - foamShift * 1.5, botY - 4);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawReservoir(L) {
-    const waveAmp = 2 + (state.pressure / 100) * 5.5 + (state.purgeTimer > 0 ? 4 : 0);
-    const resGrad = ctx.createLinearGradient(0, L.waterLevelY - 10, 0, L.damTop + 20);
-    resGrad.addColorStop(0, state.pressure > 82 ? '#296e87' : '#1b6d8c');
-    resGrad.addColorStop(1, '#0c3042');
+    const waveAmp = 2.2 + (state.pressure / 100) * 5.8 + (state.purgeTimer > 0 ? 4 : 0);
+    const resGrad = ctx.createLinearGradient(0, L.waterLevelY - 10, 0, L.damTop + 22);
+    resGrad.addColorStop(0, state.pressure > 82 ? '#296e87' : '#217ea1');
+    resGrad.addColorStop(0.5, '#134d68');
+    resGrad.addColorStop(1, '#092636');
 
     ctx.fillStyle = resGrad;
     ctx.beginPath();
     ctx.moveTo(width * 0.12, height * 0.5);
-    for (let x = width * 0.12; x <= width * 0.88; x += 18) {
+    for (let x = width * 0.12; x <= width * 0.88; x += 16) {
       const wy =
         L.waterLevelY +
         Math.sin(x * 0.025 + state.time * 2.6) * waveAmp +
-        Math.cos(x * 0.05 - state.time * 1.9) * (waveAmp * 0.45);
+        Math.cos(x * 0.052 - state.time * 1.9) * (waveAmp * 0.45);
       ctx.lineTo(x, wy);
     }
     ctx.lineTo(width * 0.88, height * 0.5);
     ctx.closePath();
     ctx.fill();
 
+    // Animated subsurface glacial current streaks & shimmer bands
+    ctx.save();
+    for (let r = 0; r < 6; r++) {
+      const bandY = L.waterLevelY + 6 + r * 5.5;
+      if (bandY > L.damTop + 14) break;
+      const offset = (state.time * (28 + r * 6) + r * 140) % (width * 0.72);
+      const sx = width * 0.14 + offset;
+      const len = 34 + (r % 3) * 26;
+      ctx.strokeStyle = `rgba(170, 236, 255, ${0.18 - r * 0.022})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(sx, bandY);
+      ctx.lineTo(Math.min(width * 0.86, sx + len), bandY + Math.sin(state.time * 2 + r) * 1.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+
     // Glowing foam crest line
-    ctx.strokeStyle = state.pressure > 85 ? 'rgba(255, 165, 120, 0.72)' : 'rgba(155, 232, 255, 0.6)';
+    ctx.strokeStyle = state.pressure > 85 ? 'rgba(255, 165, 120, 0.78)' : 'rgba(172, 238, 255, 0.68)';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    for (let x = width * 0.12; x <= width * 0.88; x += 18) {
+    for (let x = width * 0.12; x <= width * 0.88; x += 16) {
       const wy =
         L.waterLevelY +
         Math.sin(x * 0.025 + state.time * 2.6) * waveAmp +
-        Math.cos(x * 0.05 - state.time * 1.9) * (waveAmp * 0.45);
+        Math.cos(x * 0.052 - state.time * 1.9) * (waveAmp * 0.45);
       if (x === width * 0.12) ctx.moveTo(x, wy);
       else ctx.lineTo(x, wy);
     }
@@ -1327,15 +1610,19 @@
 
   function drawTailrace(L) {
     const grad = ctx.createLinearGradient(0, L.tailraceY - 12, 0, height);
-    grad.addColorStop(0, '#1e5f7c');
-    grad.addColorStop(0.35, '#0e364a');
-    grad.addColorStop(1, '#051520');
+    grad.addColorStop(0, '#227292');
+    grad.addColorStop(0.28, '#114259');
+    grad.addColorStop(0.7, '#082334');
+    grad.addColorStop(1, '#04121c');
 
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(0, L.tailraceY);
-    for (let x = 0; x <= width; x += 24) {
-      const wy = L.tailraceY + Math.sin(x * 0.03 - state.time * 3.4) * 4.5;
+    for (let x = 0; x <= width; x += 22) {
+      const wy =
+        L.tailraceY +
+        Math.sin(x * 0.03 - state.time * 3.4) * 4.5 +
+        Math.cos(x * 0.06 + state.time * 2.1) * 1.8;
       ctx.lineTo(x, wy);
     }
     ctx.lineTo(width, height);
@@ -1343,16 +1630,53 @@
     ctx.closePath();
     ctx.fill();
 
-    // Churning white foam line
-    ctx.strokeStyle = 'rgba(206, 244, 255, 0.55)';
+    // Animated layered tailrace wave crests & rushing foam ribbons
+    for (let row = 0; row < 5; row++) {
+      const ry = L.tailraceY + 12 + row * ((height - L.tailraceY) / 5.5);
+      const speed = 2.6 - row * 0.35;
+      const amp = 2.2 + row * 0.7;
+      ctx.strokeStyle = `rgba(176, 236, 255, ${0.24 - row * 0.038})`;
+      ctx.lineWidth = 1.6 + row * 0.25;
+      ctx.beginPath();
+      for (let x = width * 0.08; x <= width * 0.92; x += 26) {
+        const wy = ry + Math.sin(x * (0.028 - row * 0.002) - state.time * speed + row * 1.3) * amp;
+        if (x === width * 0.08) ctx.moveTo(x, wy);
+        else ctx.lineTo(x, wy);
+      }
+      ctx.stroke();
+    }
+
+    // Churning white foam line at the base of the dam
+    ctx.strokeStyle = 'rgba(218, 248, 255, 0.65)';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    for (let x = 0; x <= width; x += 24) {
-      const wy = L.tailraceY + Math.sin(x * 0.03 - state.time * 3.4) * 4.5;
+    for (let x = 0; x <= width; x += 22) {
+      const wy =
+        L.tailraceY +
+        Math.sin(x * 0.03 - state.time * 3.4) * 4.5 +
+        Math.cos(x * 0.06 + state.time * 2.1) * 1.8;
       if (x === 0) ctx.moveTo(x, wy);
       else ctx.lineTo(x, wy);
     }
     ctx.stroke();
+
+    // Re-frame the foreground lower canyon rock edges so the tailrace feels carved in a narrow gorge
+    ctx.fillStyle = '#08121a';
+    ctx.beginPath();
+    ctx.moveTo(0, L.tailraceY - 12);
+    ctx.lineTo(width * 0.14, L.tailraceY - 12);
+    ctx.lineTo(width * 0.10, height);
+    ctx.lineTo(0, height);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(width, L.tailraceY - 12);
+    ctx.lineTo(width * 0.86, L.tailraceY - 12);
+    ctx.lineTo(width * 0.90, height);
+    ctx.lineTo(width, height);
+    ctx.closePath();
+    ctx.fill();
   }
 
   function drawSprayParticles() {
