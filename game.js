@@ -50,6 +50,7 @@
   const vicTime = document.getElementById('vicTime');
   const vicIce = document.getElementById('vicIce');
   const muteBtn = document.getElementById('muteBtn');
+  const motionBtn = document.getElementById('motionBtn');
   const pauseBtn = document.getElementById('pauseBtn');
   const purgeBtn = document.getElementById('purgeBtn');
 
@@ -94,6 +95,8 @@
   // Constants & Tuning
   // ---------------------------------------------------------------------------
   const BEST_KEY = 'fjord_pressure_control_best_v1';
+  const MUTE_KEY = 'fjord_sound_muted_v1';
+  const MOTION_KEY = 'fjord_reduced_motion_v1';
   const GATE_CONFIG = [
     { name: 'WEST SLUICE', bleed: 0.24, power: 0.22, color: '#6fe3ff', xNorm: 0.28 },
     { name: 'CORE TURBINE', bleed: 0.18, power: 0.62, color: '#f5c15d', xNorm: 0.50 },
@@ -203,7 +206,7 @@
   class SoundEngine {
     constructor() {
       this.ctx = null;
-      this.muted = false;
+      this.muted = localStorage.getItem(MUTE_KEY) === '1';
       this.waterGain = null;
       this.waterFilter = null;
       this.alarmTimer = 0;
@@ -422,6 +425,7 @@
 
     toggleMute() {
       this.muted = !this.muted;
+      localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0');
       return this.muted;
     }
   }
@@ -435,8 +439,13 @@
   let height = 720;
   let dpr = 1;
 
+  const prefersReduced =
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const savedMotion = localStorage.getItem(MOTION_KEY);
+
   const state = {
     mode: 'title', // 'title' | 'playing' | 'paused' | 'gameover'
+    reducedMotion: savedMotion !== null ? savedMotion === '1' : prefersReduced,
     levelIndex: 0,
     time: 0,
     elapsed: 0,
@@ -498,6 +507,21 @@
   };
 
   startBest.textContent = String(state.best);
+
+  function syncAccessibilityUI() {
+    if (muteBtn) {
+      muteBtn.textContent = audio.muted ? '🔇' : '🔊';
+      muteBtn.setAttribute('aria-pressed', String(audio.muted));
+      muteBtn.classList.toggle('active', audio.muted);
+    }
+    document.body.classList.toggle('reduced-motion', state.reducedMotion);
+    if (motionBtn) {
+      motionBtn.setAttribute('aria-pressed', String(state.reducedMotion));
+      motionBtn.classList.toggle('active', state.reducedMotion);
+      motionBtn.title = state.reducedMotion ? 'Reduced Motion: ON' : 'Reduced Motion: OFF';
+    }
+  }
+  syncAccessibilityUI();
 
   // ---------------------------------------------------------------------------
   // Responsive Sizing
@@ -877,9 +901,19 @@
 
   muteBtn.addEventListener('click', () => {
     audio.unlock();
-    const muted = audio.toggleMute();
-    muteBtn.textContent = muted ? '🔇' : '🔊';
+    audio.toggleMute();
+    syncAccessibilityUI();
+    showToast(audio.muted ? 'SOUND OFF' : 'SOUND ON', 1.1);
   });
+
+  if (motionBtn) {
+    motionBtn.addEventListener('click', () => {
+      state.reducedMotion = !state.reducedMotion;
+      localStorage.setItem(MOTION_KEY, state.reducedMotion ? '1' : '0');
+      syncAccessibilityUI();
+      showToast(state.reducedMotion ? 'REDUCED MOTION ON' : 'FULL MOTION ON', 1.2);
+    });
+  }
 
   gateSliders.forEach((slider, i) => {
     slider.addEventListener('input', (e) => {
@@ -1010,8 +1044,8 @@
     } else if (code === 'KeyR' && (state.mode === 'playing' || state.mode === 'paused')) {
       startGame();
     } else if (code === 'KeyM') {
-      const muted = audio.toggleMute();
-      muteBtn.textContent = muted ? '🔇' : '🔊';
+      audio.toggleMute();
+      syncAccessibilityUI();
     } else if (code === 'Tab' && state.mode === 'playing') {
       state.activeRig = (state.activeRig + (e.shiftKey ? 2 : 1)) % state.rigs.length;
       audio.playClick(0.95 + state.activeRig * 0.14);
@@ -1708,7 +1742,7 @@
   function render() {
     ctx.save();
 
-    if (state.shake > 0.2) {
+    if (state.shake > 0.2 && !state.reducedMotion) {
       const sx = (Math.random() - 0.5) * state.shake * 2;
       const sy = (Math.random() - 0.5) * state.shake * 2;
       ctx.translate(sx, sy);
@@ -3631,18 +3665,23 @@
   }
 
   function drawFloatingText() {
+    ctx.save();
     ctx.textAlign = 'center';
     ctx.font = '800 14px "Inter", system-ui, sans-serif';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3.5;
     for (const f of state.floats) {
       ctx.globalAlpha = Math.max(0, f.life / f.maxLife);
+      ctx.strokeStyle = 'rgba(5, 14, 22, 0.85)';
+      ctx.strokeText(f.text, f.x, f.y);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, f.x, f.y);
     }
-    ctx.globalAlpha = 1;
+    ctx.restore();
   }
 
   function drawWarningVignette() {
-    if (state.blowoutFlash > 0.01) {
+    if (state.blowoutFlash > 0.01 && !state.reducedMotion) {
       ctx.fillStyle = `rgba(255, 212, 165, ${state.blowoutFlash * 0.34})`;
       ctx.fillRect(0, 0, width, height);
     }

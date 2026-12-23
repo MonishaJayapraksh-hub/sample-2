@@ -2,8 +2,8 @@
   --bg-deep: #07131c;
   --panel-bg: rgba(9, 23, 34, 0.78);
   --panel-border: rgba(148, 204, 224, 0.22);
-  --text-main: #edf6f9;
-  --text-dim: #92b2c2;
+  --text-main: #f3f9fc;
+  --text-dim: #b4cede;
   --accent-ice: #6fe3ff;
   --accent-gold: #f5c15d;
   --accent-green: #58e19b;
@@ -375,6 +375,19 @@ body {
 
 .icon-btn:active {
   transform: scale(0.94);
+}
+
+.icon-btn.active {
+  border-color: var(--accent-ice);
+  background: rgba(34, 86, 114, 0.9);
+  color: #ffffff;
+}
+
+/* Readable focus outlines for keyboard navigation */
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent-ice);
+  outline-offset: 2px;
 }
 
 /* Bottom Controls Console */
@@ -1014,6 +1027,26 @@ h2 {
   .touch-controls {
     display: flex;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+body.reduced-motion .overlay,
+body.reduced-motion .modal-card,
+body.reduced-motion .warn-chip,
+body.reduced-motion .gate-state.jammed,
+body.reduced-motion .timer-pill.crit,
+body.reduced-motion .warn-chip.crit {
+  animation: none !important;
+  transition: none !important;
 }
 
 /* Responsive adjustments */
