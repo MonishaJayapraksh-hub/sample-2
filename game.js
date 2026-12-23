@@ -270,6 +270,13 @@
       { opening: 40, target: 40, jammed: false, flow: 0.4 },
       { opening: 20, target: 20, jammed: false, flow: 0.2 },
     ],
+    activeRig: 1,
+    rigs: [
+      { id: 0, label: 'RIG A', xNorm: 0.28, vx: 0, tilt: 0, bobOffset: 0.0, color: '#6fe3ff', wakeTimer: 0, steamTimer: 0.2 },
+      { id: 1, label: 'RIG B', xNorm: 0.50, vx: 0, tilt: 0, bobOffset: 2.1, color: '#f5c15d', wakeTimer: 0, steamTimer: 0.6 },
+      { id: 2, label: 'RIG C', xNorm: 0.72, vx: 0, tilt: 0, bobOffset: 4.2, color: '#58e19b', wakeTimer: 0, steamTimer: 1.0 },
+    ],
+    wakes: [],
     iceFloes: [],
     spray: [],
     weather: [],
@@ -420,6 +427,17 @@
       gateStates[i].classList.remove('jammed');
     });
 
+    const rigStartX = [0.28, 0.50, 0.72];
+    state.activeRig = 1;
+    state.wakes = [];
+    state.rigs.forEach((rig, i) => {
+      rig.xNorm = rigStartX[i];
+      rig.vx = 0;
+      rig.tilt = 0;
+      rig.wakeTimer = 0;
+      rig.steamTimer = i * 0.35;
+    });
+
     syncHUD();
   }
 
@@ -503,7 +521,14 @@
 
   window.addEventListener('keydown', (e) => {
     const code = e.code;
-    if (code === 'Space' || code === 'ArrowUp' || code === 'ArrowDown') {
+    if (
+      code === 'Space' ||
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight' ||
+      code === 'Tab'
+    ) {
       e.preventDefault();
     }
     state.keys[code] = true;
@@ -513,6 +538,15 @@
     } else if (code === 'KeyM') {
       const muted = audio.toggleMute();
       muteBtn.textContent = muted ? '🔇' : '🔊';
+    } else if (code === 'Tab' && state.mode === 'playing') {
+      state.activeRig = (state.activeRig + (e.shiftKey ? 2 : 1)) % state.rigs.length;
+      audio.playClick(0.95 + state.activeRig * 0.14);
+      showToast(`${state.rigs[state.activeRig].label} SELECTED`, 1.1);
+    } else if ((code === 'Digit1' || code === 'Digit2' || code === 'Digit3') && state.mode === 'playing') {
+      const idx = code === 'Digit1' ? 0 : code === 'Digit2' ? 1 : 2;
+      state.activeRig = idx;
+      audio.playClick(0.95 + idx * 0.14);
+      showToast(`${state.rigs[idx].label} SELECTED`, 1.1);
     } else if (code === 'Space') {
       if (state.mode === 'title') {
         startGame();
@@ -550,8 +584,21 @@
       }
     }
 
-    // 2. Check direct gate drag
+    // 1b. Check floating glacier-floe rigs to select directly
     const L = getLayout();
+    for (let i = 0; i < state.rigs.length; i++) {
+      const rig = state.rigs[i];
+      const rx = width * rig.xNorm;
+      const ry = L.waterLevelY - 10;
+      if (Math.abs(pos.x - rx) <= 44 && pos.y >= ry - 64 && pos.y <= ry + 26) {
+        state.activeRig = i;
+        audio.playClick(0.95 + i * 0.14);
+        showToast(`${rig.label} SELECTED`, 1.0);
+        return;
+      }
+    }
+
+    // 2. Check direct gate drag
     for (let i = 0; i < 3; i++) {
       const gx = width * GATE_CONFIG[i].xNorm;
       if (
@@ -663,6 +710,7 @@
     if (state.mode !== 'playing') {
       updateWeather(dt, PHASES[0]);
       emitWaterfallSpray(dt, 0.35);
+      updateRigsAmbient(dt);
       updateParticles(dt);
       return;
     }
@@ -683,6 +731,9 @@
     if (state.keys.KeyS) setGateTarget(1, state.gates[1].target - keyRate * dt);
     if (state.keys.KeyE) setGateTarget(2, state.gates[2].target + keyRate * dt);
     if (state.keys.KeyD) setGateTarget(2, state.gates[2].target - keyRate * dt);
+
+    // Arrow key navigation for the selected floating glacier-floe rig
+    updateRigs(dt);
 
     // Phase progression
     state.phaseTimer -= dt;
@@ -980,6 +1031,7 @@
     drawArcticMountainsAndGlaciers();
     drawNarrowChannelWater(L);
     drawReservoir(L);
+    drawGlacierFloeRigs(L);
     drawIceFloes();
     drawDamStructure(L);
     drawGatesAndWaterfalls(L);
@@ -1415,6 +1467,261 @@
       else ctx.lineTo(x, wy);
     }
     ctx.stroke();
+  }
+
+  function updateRigsAmbient(dt) {
+    const L = getLayout();
+    state.rigs.forEach((rig) => {
+      rig.tilt *= Math.pow(0.2, dt);
+      rig.steamTimer -= dt;
+      if (rig.steamTimer <= 0 && state.spray.length < 240) {
+        rig.steamTimer = 0.45 + Math.random() * 0.35;
+        const rx = width * rig.xNorm;
+        const ry = L.waterLevelY - 46;
+        state.spray.push({
+          x: rx + (Math.random() - 0.5) * 8,
+          y: ry,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -(24 + Math.random() * 18),
+          size: 3 + Math.random() * 3.5,
+          life: 0.7 + Math.random() * 0.4,
+          maxLife: 1.1,
+          color: 'rgba(220, 244, 255, 0.38)',
+        });
+      }
+    });
+    for (let i = state.wakes.length - 1; i >= 0; i--) {
+      state.wakes[i].life -= dt;
+      if (state.wakes[i].life <= 0) state.wakes.splice(i, 1);
+    }
+  }
+
+  function updateRigs(dt) {
+    const rig = state.rigs[state.activeRig];
+    const moveAccel = 0.92;
+    const maxSpeed = 0.34;
+    let thrust = 0;
+    if (state.keys.ArrowLeft) thrust -= 1;
+    if (state.keys.ArrowRight) thrust += 1;
+
+    if (thrust !== 0) {
+      rig.vx += thrust * moveAccel * dt;
+      rig.vx = Math.max(-maxSpeed, Math.min(maxSpeed, rig.vx));
+    } else {
+      rig.vx *= Math.pow(0.06, dt);
+      if (Math.abs(rig.vx) < 0.002) rig.vx = 0;
+    }
+
+    // ArrowUp / ArrowDown adjusts the active rig's linked sluice gate
+    const gateRate = 68;
+    if (state.keys.ArrowUp) setGateTarget(state.activeRig, state.gates[state.activeRig].target + gateRate * dt);
+    if (state.keys.ArrowDown) setGateTarget(state.activeRig, state.gates[state.activeRig].target - gateRate * dt);
+
+    const L = getLayout();
+    state.rigs.forEach((r) => {
+      if (r.id === state.activeRig) {
+        r.xNorm += r.vx * dt;
+        r.xNorm = Math.max(0.18, Math.min(0.82, r.xNorm));
+        r.tilt += (r.vx * 0.42 - r.tilt) * Math.min(1, dt * 8);
+      } else {
+        r.vx *= Math.pow(0.04, dt);
+        r.tilt *= Math.pow(0.15, dt);
+      }
+
+      // Emit water wake ripples when gliding
+      if (Math.abs(r.vx) > 0.025) {
+        r.wakeTimer -= dt;
+        if (r.wakeTimer <= 0 && state.wakes.length < 48) {
+          r.wakeTimer = 0.08;
+          state.wakes.push({
+            x: width * r.xNorm - Math.sign(r.vx) * 28,
+            y: L.waterLevelY + 2,
+            w: 14 + Math.abs(r.vx) * 40,
+            life: 0.75,
+            maxLife: 0.75,
+          });
+        }
+      }
+
+      // Auto-shatter drifting ice floes when the rig sails into them
+      const rx = width * r.xNorm;
+      const ry = L.waterLevelY - 2;
+      for (let i = state.iceFloes.length - 1; i >= 0; i--) {
+        const floe = state.iceFloes[i];
+        const dx = floe.x - rx;
+        const dy = floe.y - ry;
+        if (dx * dx + dy * dy <= (floe.r + 30) * (floe.r + 30)) {
+          shatterIce(i);
+        }
+      }
+    });
+
+    updateRigsAmbient(dt);
+  }
+
+  function drawGlacierFloeRigs(L) {
+    // Draw trailing water wakes beneath the floating rigs
+    ctx.save();
+    for (const wk of state.wakes) {
+      const a = Math.max(0, wk.life / wk.maxLife);
+      ctx.strokeStyle = `rgba(210, 246, 255, ${a * 0.55})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(wk.x - wk.w * 0.5, wk.y);
+      ctx.lineTo(wk.x + wk.w * 0.5, wk.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const waveAmp = 2.2 + (state.pressure / 100) * 5.8 + (state.purgeTimer > 0 ? 4 : 0);
+
+    state.rigs.forEach((rig) => {
+      const isSelected = rig.id === state.activeRig && state.mode === 'playing';
+      const gate = state.gates[rig.id];
+      const rx = width * rig.xNorm;
+      const waterY =
+        L.waterLevelY +
+        Math.sin(rx * 0.025 + state.time * 2.6) * waveAmp +
+        Math.cos(rx * 0.052 - state.time * 1.9) * (waveAmp * 0.45);
+      const bobY = waterY + Math.sin(state.time * 2.2 + rig.bobOffset) * 2.6;
+      const tilt = rig.tilt + Math.cos(state.time * 1.7 + rig.bobOffset) * 0.028;
+
+      ctx.save();
+      ctx.translate(rx, bobY);
+      ctx.rotate(tilt);
+
+      // Soft selection glow under active rig
+      if (isSelected) {
+        const glow = ctx.createRadialGradient(0, -14, 8, 0, -14, 58);
+        glow.addColorStop(0, `${rig.color}44`);
+        glow.addColorStop(1, `${rig.color}00`);
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, -14, 58, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Submerged glacial ice keel
+      ctx.fillStyle = 'rgba(62, 168, 202, 0.58)';
+      ctx.beginPath();
+      ctx.moveTo(-34, 4);
+      ctx.lineTo(-22, 18);
+      ctx.lineTo(4, 22);
+      ctx.lineTo(25, 16);
+      ctx.lineTo(35, 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Power/pressure tether cable descending into the reservoir
+      ctx.strokeStyle = gate.jammed ? 'rgba(255, 79, 94, 0.65)' : 'rgba(130, 212, 235, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 12);
+      ctx.lineTo(Math.sin(state.time * 2 + rig.id) * 4, 28);
+      ctx.stroke();
+
+      // Floating Glacier-Floe Hull Sprite (faceted bright Arctic ice)
+      const iceGrad = ctx.createLinearGradient(0, -8, 0, 8);
+      iceGrad.addColorStop(0, '#eefaff');
+      iceGrad.addColorStop(0.55, '#a8e3f5');
+      iceGrad.addColorStop(1, '#58a9c8');
+      ctx.fillStyle = iceGrad;
+      ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(180, 238, 255, 0.85)';
+      ctx.lineWidth = isSelected ? 2 : 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-40, 2);
+      ctx.lineTo(-32, -8);
+      ctx.lineTo(32, -8);
+      ctx.lineTo(41, 2);
+      ctx.lineTo(28, 7);
+      ctx.lineTo(-28, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Steel Deck Platform mounted on the glacier floe
+      ctx.fillStyle = '#2a3c4a';
+      ctx.fillRect(-26, -15, 52, 8);
+      ctx.fillStyle = gate.jammed ? '#ff4f5e' : '#f5c15d';
+      ctx.fillRect(-25, -10, 50, 2);
+
+      // Left pressurized cylinder tank
+      ctx.fillStyle = '#536c7d';
+      ctx.fillRect(-22, -29, 12, 14);
+      ctx.fillStyle = '#9fc7d9';
+      ctx.fillRect(-20, -27, 3, 10);
+
+      // Center illuminated pressure core dome (color-coded to rig/gate)
+      ctx.fillStyle = '#12222e';
+      ctx.beginPath();
+      ctx.arc(0, -22, 10, Math.PI, 0);
+      ctx.lineTo(10, -15);
+      ctx.lineTo(-10, -15);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = gate.jammed ? '#ff4f5e' : rig.color;
+      ctx.globalAlpha = 0.72 + 0.25 * Math.sin(state.time * 4 + rig.id);
+      ctx.beginPath();
+      ctx.arc(0, -21, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Right steel truss derrick tower
+      ctx.strokeStyle = '#9ab8c9';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(12, -15);
+      ctx.lineTo(17, -44);
+      ctx.lineTo(23, -15);
+      ctx.moveTo(14, -26);
+      ctx.lineTo(21, -26);
+      ctx.moveTo(15, -35);
+      ctx.lineTo(20, -35);
+      ctx.stroke();
+
+      // Blinking navigation beacon atop the tower
+      const beaconOn = Math.sin(state.time * (gate.jammed ? 10 : 3.2) + rig.id * 1.7) > 0.1;
+      ctx.fillStyle = gate.jammed ? '#ff4f5e' : beaconOn ? rig.color : '#2e4a59';
+      ctx.beginPath();
+      ctx.arc(17, -46, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      if (beaconOn || gate.jammed) {
+        ctx.fillStyle = gate.jammed ? 'rgba(255, 79, 94, 0.35)' : `${rig.color}55`;
+        ctx.beginPath();
+        ctx.arc(17, -46, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Lapping white foam collar around the floe hull
+      ctx.strokeStyle = 'rgba(235, 250, 255, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-43, 3);
+      ctx.lineTo(-22, 5 + Math.sin(state.time * 4 + rig.id) * 1.2);
+      ctx.lineTo(18, 4 - Math.cos(state.time * 3.8 + rig.id) * 1.2);
+      ctx.lineTo(44, 3);
+      ctx.stroke();
+
+      // Active Rig overhead chevron & label badge
+      if (isSelected) {
+        const cy = -58 + Math.sin(state.time * 6) * 3;
+        ctx.fillStyle = rig.color;
+        ctx.beginPath();
+        ctx.moveTo(0, cy + 7);
+        ctx.lineTo(-7, cy);
+        ctx.lineTo(7, cy);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.font = '800 10px "Inter", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isSelected ? '#ffffff' : 'rgba(220, 242, 252, 0.8)';
+      ctx.fillText(rig.label, 0, -56 + (isSelected ? -9 : 8));
+
+      ctx.restore();
+    });
   }
 
   function drawIceFloes() {
