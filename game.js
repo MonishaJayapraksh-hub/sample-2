@@ -2686,6 +2686,9 @@
     const fluidColor = isBalanced ? '#58e19b' : isCritical ? '#ff4f5e' : isElevated ? '#ff9c42' : rig.color;
 
     // Glowing liquid column path inside the U-tube
+    ctx.save();
+    ctx.shadowColor = fluidColor;
+    ctx.shadowBlur = isBalanced ? 12 : isCritical ? 14 : 7;
     ctx.strokeStyle = fluidColor;
     ctx.lineWidth = tubeInner;
     ctx.beginPath();
@@ -2694,6 +2697,7 @@
     ctx.arc(0, bendY, armHalf, Math.PI, 0, true);
     ctx.lineTo(armHalf, rightY);
     ctx.stroke();
+    ctx.restore();
 
     // Bright meniscus highlights at the top of both liquid columns
     ctx.fillStyle = isBalanced ? '#d6ffea' : '#ffffff';
@@ -3278,17 +3282,15 @@
 
     ctx.save();
 
-    // Critical red outer warning halo when needle is in the red zone
-    if (isCritZone) {
-      const pulse = 0.25 + 0.25 * Math.sin(state.time * 10);
-      const critGlow = ctx.createRadialGradient(gaugeX, gaugeY, gaugeR * 0.7, gaugeX, gaugeY, gaugeR + 18);
-      critGlow.addColorStop(0, `rgba(255, 79, 94, ${pulse})`);
-      critGlow.addColorStop(1, 'rgba(255, 79, 94, 0)');
-      ctx.fillStyle = critGlow;
-      ctx.beginPath();
-      ctx.arc(gaugeX, gaugeY, gaugeR + 18, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    // Outer zone-reactive radial glow around the central pressure gauge
+    const glowPulse = isCritZone ? 0.34 + 0.24 * Math.sin(state.time * 10) : isWarnZone ? 0.22 + 0.08 * Math.sin(state.time * 4) : 0.16;
+    const dialGlow = ctx.createRadialGradient(gaugeX, gaugeY, gaugeR * 0.55, gaugeX, gaugeY, gaugeR + 22);
+    dialGlow.addColorStop(0, isCritZone ? `rgba(255, 79, 94, ${glowPulse})` : isWarnZone ? `rgba(245, 193, 93, ${glowPulse})` : `rgba(88, 225, 155, ${glowPulse})`);
+    dialGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = dialGlow;
+    ctx.beginPath();
+    ctx.arc(gaugeX, gaugeY, gaugeR + 22, 0, Math.PI * 2);
+    ctx.fill();
 
     // Brushed-steel outer bezel
     const bezelGrad = ctx.createLinearGradient(gaugeX - gaugeR, gaugeY - gaugeR, gaugeX + gaugeR, gaugeY + gaugeR);
@@ -3319,22 +3321,40 @@
     ctx.lineWidth = arcW;
 
     // Green safe zone
+    ctx.save();
+    if (!isCritZone && !isWarnZone) {
+      ctx.shadowColor = '#58e19b';
+      ctx.shadowBlur = 12;
+    }
     ctx.strokeStyle = isCritZone || isWarnZone ? 'rgba(88, 225, 155, 0.42)' : '#58e19b';
     ctx.beginPath();
     ctx.arc(gaugeX, gaugeY, arcR, startA, greenEnd - 0.02);
     ctx.stroke();
+    ctx.restore();
 
     // Yellow caution zone
+    ctx.save();
+    if (isWarnZone) {
+      ctx.shadowColor = '#f5c15d';
+      ctx.shadowBlur = 14;
+    }
     ctx.strokeStyle = isWarnZone ? '#f5c15d' : 'rgba(245, 193, 93, 0.42)';
     ctx.beginPath();
     ctx.arc(gaugeX, gaugeY, arcR, greenEnd + 0.02, yellowEnd - 0.02);
     ctx.stroke();
+    ctx.restore();
 
     // Critical red zone
+    ctx.save();
+    if (isCritZone) {
+      ctx.shadowColor = '#ff4f5e';
+      ctx.shadowBlur = 16;
+    }
     ctx.strokeStyle = isCritZone ? '#ff4f5e' : 'rgba(255, 79, 94, 0.48)';
     ctx.beginPath();
     ctx.arc(gaugeX, gaugeY, arcR, yellowEnd + 0.02, redEnd);
     ctx.stroke();
+    ctx.restore();
 
     // Radial tick marks every 10%
     for (let t = 0; t <= 10; t++) {
@@ -3391,6 +3411,13 @@
       ctx.arc(gaugeX + Math.cos(ra) * (gaugeR + 3.5), gaugeY + Math.sin(ra) * (gaugeR + 3.5), 1.3, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // Subtle glass dome reflection crescent across top half of gauge
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.beginPath();
+    ctx.arc(gaugeX, gaugeY - gaugeR * 0.12, gaugeR * 0.78, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.closePath();
+    ctx.fill();
 
     ctx.restore();
 
@@ -3569,21 +3596,37 @@
     const phase = PHASES[state.phaseIndex];
     const isRain = phase.rain > phase.snow;
     if (isRain) {
-      ctx.strokeStyle = 'rgba(182, 224, 240, 0.34)';
-      ctx.lineWidth = 1.2;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(182, 228, 248, 0.38)';
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
       for (const p of state.weather) {
+        const len = 10 + p.speed * 8;
         ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x - 4, p.y + 14);
+        ctx.lineTo(p.x - 4.5, p.y + len);
       }
       ctx.stroke();
+      ctx.restore();
     } else {
-      ctx.fillStyle = 'rgba(232, 248, 255, 0.45)';
+      // Layered parallax Arctic snowfall with soft depth halos & gentle twinkle
+      ctx.save();
       for (const p of state.weather) {
+        const twinkle = 0.72 + 0.28 * Math.sin(state.time * 2.8 + p.x * 0.05);
+        const alpha = (0.28 + (p.size / 3.2) * 0.5) * twinkle;
+
+        if (p.size > 2.2) {
+          ctx.fillStyle = `rgba(180, 234, 255, ${alpha * 0.28})`;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = `rgba(238, 250, 255, ${alpha})`;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
     }
   }
 
