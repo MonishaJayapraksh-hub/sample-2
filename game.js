@@ -189,6 +189,23 @@
       osc.stop(now + 0.82);
     }
 
+    playBalance() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      [523.25, 659.25].forEach((freq, idx) => {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+        gain.gain.setValueAtTime(0.06, now + idx * 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28 + idx * 0.06);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now + idx * 0.06);
+        osc.stop(now + 0.3 + idx * 0.06);
+      });
+    }
+
     playDamage() {
       if (this.muted || !this.ctx) return;
       const now = this.ctx.currentTime;
@@ -275,9 +292,9 @@
     ],
     activeRig: 1,
     rigs: [
-      { id: 0, label: 'RIG A', xNorm: 0.28, vx: 0, tilt: 0, bobOffset: 0.0, color: '#6fe3ff', wakeTimer: 0, steamTimer: 0.2, pressure: 48, targetPressure: 48 },
-      { id: 1, label: 'RIG B', xNorm: 0.50, vx: 0, tilt: 0, bobOffset: 2.1, color: '#f5c15d', wakeTimer: 0, steamTimer: 0.6, pressure: 54, targetPressure: 54 },
-      { id: 2, label: 'RIG C', xNorm: 0.72, vx: 0, tilt: 0, bobOffset: 4.2, color: '#58e19b', wakeTimer: 0, steamTimer: 1.0, pressure: 42, targetPressure: 42 },
+      { id: 0, label: 'RIG A', xNorm: 0.28, vx: 0, tilt: 0, bobOffset: 0.0, color: '#6fe3ff', wakeTimer: 0, steamTimer: 0.2, pressure: 48, targetPressure: 48, balanced: false },
+      { id: 1, label: 'RIG B', xNorm: 0.50, vx: 0, tilt: 0, bobOffset: 2.1, color: '#f5c15d', wakeTimer: 0, steamTimer: 0.6, pressure: 54, targetPressure: 54, balanced: false },
+      { id: 2, label: 'RIG C', xNorm: 0.72, vx: 0, tilt: 0, bobOffset: 4.2, color: '#58e19b', wakeTimer: 0, steamTimer: 1.0, pressure: 42, targetPressure: 42, balanced: false },
     ],
     wakes: [],
     iceFloes: [],
@@ -1055,8 +1072,28 @@
       const rig = state.rigs[i];
       if (rig && rigPressVals[i]) {
         const rp = Math.round(rig.pressure);
-        rigPressVals[i].textContent = `${rp}%`;
-        rigPressVals[i].style.color = rp >= 85 ? '#ff727f' : rp >= 68 ? '#ff9c42' : rig.color;
+        rigPressVals[i].textContent = rig.balanced ? `${rp}% ✓` : `${rp}%`;
+        rigPressVals[i].style.color = rig.balanced
+          ? '#58e19b'
+          : rp >= 85
+          ? '#ff727f'
+          : rp >= 68
+          ? '#ff9c42'
+          : rig.color;
+      }
+      if (!g.jammed && rig) {
+        if (rig.balanced) {
+          gateStates[i].textContent = 'EQUAL';
+          gateStates[i].classList.add('balanced');
+          gatePanels[i].classList.add('balanced');
+        } else {
+          gateStates[i].textContent = 'OFFSET';
+          gateStates[i].classList.remove('balanced');
+          gatePanels[i].classList.remove('balanced');
+        }
+      } else if (g.jammed) {
+        gateStates[i].classList.remove('balanced');
+        gatePanels[i].classList.remove('balanced');
       }
     });
 
@@ -1558,6 +1595,16 @@
     }
   }
 
+  // Shared U-tube differential balance calculator
+  // Returns ~0 when both liquid columns are equal in height.
+  function getRigBalanceDiff(rig, gate) {
+    const pNorm = (typeof rig.pressure === 'number' ? rig.pressure : state.pressure) / 100;
+    const flowNorm = state.mode === 'playing' ? gate.flow : 0.3;
+    const purgeKick = state.purgeTimer > 0 ? Math.sin(state.time * 28) * 0.12 + 0.18 : 0;
+    const eqPressure = 0.5 - (flowNorm - 0.35) * 0.38;
+    return (pNorm - eqPressure) * 1.1 + purgeKick;
+  }
+
   function updateRigs(dt) {
     const rig = state.rigs[state.activeRig];
     const moveAccel = 0.92;
@@ -1597,6 +1644,19 @@
         r.targetPressure = Math.max(0, r.targetPressure - 18 * dt);
       }
 
+      // Check U-tube column balance
+      const gate = state.gates[r.id];
+      const baseDiff = getRigBalanceDiff(r, gate);
+      const nowBalanced = !gate.jammed && Math.abs(baseDiff) <= 0.09;
+      if (nowBalanced && !r.balanced) {
+        audio.playBalance();
+        addFloatText(width * r.xNorm, L.waterLevelY - 72, 'BALANCED ✓', '#58e19b');
+      }
+      r.balanced = nowBalanced;
+      if (nowBalanced) {
+        state.score += 18 * dt;
+      }
+
       // Emit water wake ripples when gliding
       if (Math.abs(r.vx) > 0.025) {
         r.wakeTimer -= dt;
@@ -1626,6 +1686,11 @@
     });
 
     updateRigsAmbient(dt);
+
+    // Extra bonus when all 3 floating rig U-tubes are equal simultaneously
+    if (state.rigs.every((r) => r.balanced)) {
+      state.score += 40 * dt;
+    }
   }
 
   function drawUTubeManometer(x, y, rig, gate) {
@@ -1639,13 +1704,29 @@
     const tubeInner = 3.2;
 
     // Backing plate behind the U-tube so fluid stays crisp against bright sky/aurora
-    ctx.fillStyle = 'rgba(8, 19, 28, 0.88)';
-    ctx.strokeStyle = 'rgba(148, 204, 224, 0.35)';
-    ctx.lineWidth = 1;
+    const baseDiff = getRigBalanceDiff(rig, gate);
+    const isBalanced = !gate.jammed && Math.abs(baseDiff) <= 0.09;
+
+    if (isBalanced) {
+      ctx.fillStyle = 'rgba(88, 225, 155, 0.22)';
+      ctx.beginPath();
+      ctx.roundRect(-armHalf - 8, tubeTop - 6, (armHalf + 8) * 2, 38, 4);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = 'rgba(8, 19, 28, 0.9)';
+    ctx.strokeStyle = isBalanced ? '#58e19b' : 'rgba(148, 204, 224, 0.35)';
+    ctx.lineWidth = isBalanced ? 1.6 : 1;
     ctx.beginPath();
     ctx.rect(-armHalf - 5, tubeTop - 3, (armHalf + 5) * 2, 32);
     ctx.fill();
     ctx.stroke();
+
+    // Small status indicator LED on top edge of the manometer frame
+    ctx.fillStyle = isBalanced ? '#58e19b' : gate.jammed ? '#ff4f5e' : '#f5c15d';
+    ctx.beginPath();
+    ctx.arc(0, tubeTop - 1.2, isBalanced ? 2.2 : 1.6, 0, Math.PI * 2);
+    ctx.fill();
 
     // Graduation tick marks along the scale between the two arms
     ctx.strokeStyle = 'rgba(210, 236, 248, 0.42)';
@@ -1682,24 +1763,22 @@
 
     // Compute live differential liquid levels (classic U-tube physics driven by each rig's own pressure)
     const pNorm = (typeof rig.pressure === 'number' ? rig.pressure : state.pressure) / 100;
-    const flowNorm = state.mode === 'playing' ? gate.flow : 0.3;
-    const purgeKick = state.purgeTimer > 0 ? Math.sin(state.time * 28) * 0.16 + 0.22 : 0;
     const slosh =
-      Math.sin(state.time * (3.2 + pNorm * 2.8) + rig.bobOffset) * (0.08 + pNorm * 0.08) +
-      rig.tilt * 0.45 +
-      rig.vx * 0.35;
+      Math.sin(state.time * (3.2 + pNorm * 2.8) + rig.bobOffset) * (isBalanced ? 0.025 : 0.075 + pNorm * 0.075) +
+      rig.tilt * 0.42 +
+      rig.vx * 0.32;
 
-    // Pressure pushes down the left arm and pushes up the right arm
-    const diff = (pNorm - 0.5) * 0.85 + (flowNorm - 0.35) * 0.32 + purgeKick + slosh;
+    // Pressure differential pushes down left arm and lifts right arm (equal when baseDiff === 0)
+    const diff = baseDiff + slosh;
     const midY = -16.5;
     const maxShift = 9.5;
     const leftY = Math.max(tubeTop + 2.5, Math.min(bendY - 1, midY + diff * maxShift));
     const rightY = Math.max(tubeTop + 2.5, Math.min(bendY - 1, midY - diff * maxShift));
 
-    // Reactive manometer liquid color (reflects this rig's simulated pressure)
+    // Reactive manometer liquid color (bright green when columns are equal!)
     const isCritical = pNorm >= 0.85 || gate.jammed;
     const isElevated = pNorm >= 0.68;
-    const fluidColor = isCritical ? '#ff4f5e' : isElevated ? '#ff9c42' : rig.color;
+    const fluidColor = isBalanced ? '#58e19b' : isCritical ? '#ff4f5e' : isElevated ? '#ff9c42' : rig.color;
 
     // Glowing liquid column path inside the U-tube
     ctx.strokeStyle = fluidColor;
@@ -1712,13 +1791,23 @@
     ctx.stroke();
 
     // Bright meniscus highlights at the top of both liquid columns
-    ctx.fillStyle = '#ffffff';
-    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = isBalanced ? '#d6ffea' : '#ffffff';
+    ctx.globalAlpha = 0.9;
     ctx.beginPath();
     ctx.arc(-armHalf, leftY, 1.4, 0, Math.PI * 2);
     ctx.arc(armHalf, rightY, 1.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
+
+    // Equal-level green reference hairline connecting both arms when balanced
+    if (isBalanced) {
+      ctx.strokeStyle = 'rgba(88, 225, 155, 0.9)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-armHalf - 2, midY);
+      ctx.lineTo(armHalf + 2, midY);
+      ctx.stroke();
+    }
 
     // Animated micro-bubbles rising inside the higher-pressure arm
     for (let b = 0; b < 2; b++) {
@@ -1916,13 +2005,13 @@
       if (state.mode === 'playing') {
         const btnY = bobY + 20;
         const rp = Math.round(rig.pressure);
-        const rpColor = rp >= 85 ? '#ff727f' : rp >= 68 ? '#ff9c42' : rig.color;
+        const rpColor = rig.balanced ? '#58e19b' : rp >= 85 ? '#ff727f' : rp >= 68 ? '#ff9c42' : rig.color;
 
         ctx.save();
         // Pill backdrop connecting -  [PSI]  +
-        ctx.fillStyle = 'rgba(7, 19, 28, 0.88)';
-        ctx.strokeStyle = isSelected ? rig.color : 'rgba(148, 204, 224, 0.35)';
-        ctx.lineWidth = isSelected ? 1.5 : 1;
+        ctx.fillStyle = rig.balanced ? 'rgba(10, 36, 26, 0.92)' : 'rgba(7, 19, 28, 0.88)';
+        ctx.strokeStyle = rig.balanced ? '#58e19b' : isSelected ? rig.color : 'rgba(148, 204, 224, 0.35)';
+        ctx.lineWidth = rig.balanced || isSelected ? 1.6 : 1;
         ctx.beginPath();
         ctx.roundRect(rx - 40, btnY - 10, 80, 20, 10);
         ctx.fill();

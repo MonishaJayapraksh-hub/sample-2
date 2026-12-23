@@ -373,6 +373,16 @@ body {
   color: var(--accent-green);
 }
 
+.gate-panel.balanced {
+  border-color: rgba(88, 225, 155, 0.65);
+  box-shadow: 0 0 18px rgba(88, 225, 155, 0.22);
+}
+
+.gate-state.balanced {
+  color: var(--accent-green);
+  text-shadow: 0 0 8px rgba(88, 225, 155, 0.55);
+}
+
 .gate-state.jammed {
   color: var(--accent-danger);
   animation: pulseText 0.65s infinite alternate;
