@@ -1559,6 +1559,130 @@
     updateRigsAmbient(dt);
   }
 
+  function drawUTubeManometer(x, y, rig, gate) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    const armHalf = 6.5;   // Half-distance between left and right vertical tube centers
+    const tubeTop = -28;   // Top of glass U-tube relative to deck
+    const bendY = -6;      // Center of bottom U-bend arc
+    const tubeOuter = 5.4;
+    const tubeInner = 3.2;
+
+    // Backing plate behind the U-tube so fluid stays crisp against bright sky/aurora
+    ctx.fillStyle = 'rgba(8, 19, 28, 0.88)';
+    ctx.strokeStyle = 'rgba(148, 204, 224, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.rect(-armHalf - 5, tubeTop - 3, (armHalf + 5) * 2, 32);
+    ctx.fill();
+    ctx.stroke();
+
+    // Graduation tick marks along the scale between the two arms
+    ctx.strokeStyle = 'rgba(210, 236, 248, 0.42)';
+    ctx.lineWidth = 0.8;
+    for (let t = 0; t < 5; t++) {
+      const ty = tubeTop + 4 + t * 4.8;
+      ctx.beginPath();
+      ctx.moveTo(-2, ty);
+      ctx.lineTo(2, ty);
+      ctx.stroke();
+    }
+
+    // Outer glass U-tube silhouette
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(195, 238, 255, 0.65)';
+    ctx.lineWidth = tubeOuter;
+    ctx.beginPath();
+    ctx.moveTo(-armHalf, tubeTop);
+    ctx.lineTo(-armHalf, bendY);
+    ctx.arc(0, bendY, armHalf, Math.PI, 0, true);
+    ctx.lineTo(armHalf, tubeTop);
+    ctx.stroke();
+
+    // Dark hollow glass interior
+    ctx.strokeStyle = '#091824';
+    ctx.lineWidth = tubeInner + 0.6;
+    ctx.beginPath();
+    ctx.moveTo(-armHalf, tubeTop + 1);
+    ctx.lineTo(-armHalf, bendY);
+    ctx.arc(0, bendY, armHalf, Math.PI, 0, true);
+    ctx.lineTo(armHalf, tubeTop + 1);
+    ctx.stroke();
+
+    // Compute live differential liquid levels (classic U-tube physics)
+    const pNorm = state.pressure / 100;
+    const flowNorm = state.mode === 'playing' ? gate.flow : 0.3;
+    const purgeKick = state.purgeTimer > 0 ? Math.sin(state.time * 28) * 0.16 + 0.22 : 0;
+    const slosh =
+      Math.sin(state.time * (3.2 + pNorm * 2.8) + rig.bobOffset) * (0.08 + pNorm * 0.08) +
+      rig.tilt * 0.45 +
+      rig.vx * 0.35;
+
+    // Pressure pushes down the left arm and pushes up the right arm
+    const diff = (pNorm - 0.5) * 0.85 + (flowNorm - 0.35) * 0.32 + purgeKick + slosh;
+    const midY = -16.5;
+    const maxShift = 9.5;
+    const leftY = Math.max(tubeTop + 2.5, Math.min(bendY - 1, midY + diff * maxShift));
+    const rightY = Math.max(tubeTop + 2.5, Math.min(bendY - 1, midY - diff * maxShift));
+
+    // Reactive manometer liquid color
+    const isCritical = state.pressure >= 85 || gate.jammed;
+    const isElevated = state.pressure >= 68;
+    const fluidColor = isCritical ? '#ff4f5e' : isElevated ? '#ff9c42' : rig.color;
+
+    // Glowing liquid column path inside the U-tube
+    ctx.strokeStyle = fluidColor;
+    ctx.lineWidth = tubeInner;
+    ctx.beginPath();
+    ctx.moveTo(-armHalf, leftY);
+    ctx.lineTo(-armHalf, bendY);
+    ctx.arc(0, bendY, armHalf, Math.PI, 0, true);
+    ctx.lineTo(armHalf, rightY);
+    ctx.stroke();
+
+    // Bright meniscus highlights at the top of both liquid columns
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.arc(-armHalf, leftY, 1.4, 0, Math.PI * 2);
+    ctx.arc(armHalf, rightY, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Animated micro-bubbles rising inside the higher-pressure arm
+    for (let b = 0; b < 2; b++) {
+      const progress = (state.time * (0.65 + pNorm * 0.7) + b * 0.5 + rig.id * 0.3) % 1;
+      const bubbleY = bendY - 1 - progress * Math.max(2, bendY - 1 - rightY);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.beginPath();
+      ctx.arc(armHalf + Math.sin(state.time * 8 + b) * 0.6, bubbleY, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Specular glass glare streaks along both vertical arms
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-armHalf - 1.2, tubeTop + 2);
+    ctx.lineTo(-armHalf - 1.2, bendY - 1);
+    ctx.moveTo(armHalf - 1.2, tubeTop + 2);
+    ctx.lineTo(armHalf - 1.2, bendY - 1);
+    ctx.stroke();
+
+    // Brass pressure caps at top of each glass arm
+    ctx.fillStyle = '#d4a657';
+    ctx.fillRect(-armHalf - 3, tubeTop - 2.5, 6, 3);
+    ctx.fillRect(armHalf - 3, tubeTop - 2.5, 6, 3);
+
+    // Base mounting collar into the rig deck
+    ctx.fillStyle = '#5a7385';
+    ctx.fillRect(-armHalf - 2, -1, (armHalf + 2) * 2, 3);
+
+    ctx.restore();
+  }
+
   function drawGlacierFloeRigs(L) {
     // Draw trailing water wakes beneath the floating rigs
     ctx.save();
@@ -1645,11 +1769,8 @@
       ctx.fillStyle = gate.jammed ? '#ff4f5e' : '#f5c15d';
       ctx.fillRect(-25, -10, 50, 2);
 
-      // Left pressurized cylinder tank
-      ctx.fillStyle = '#536c7d';
-      ctx.fillRect(-22, -29, 12, 14);
-      ctx.fillStyle = '#9fc7d9';
-      ctx.fillRect(-20, -27, 3, 10);
+      // Left animated U-tube manometer mounted prominently on the rig deck
+      drawUTubeManometer(-20, -16, rig, gate);
 
       // Center illuminated pressure core dome (color-coded to rig/gate)
       ctx.fillStyle = '#12222e';
