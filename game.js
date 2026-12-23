@@ -2301,40 +2301,133 @@
       ctx.fillRect(wx - 4, winY - 4, 28, 18);
     }
 
-    // Center Diegetic Pressure Arc Gauge on Dam Wall
+    // Prominent Central Pressure Gauge with Green, Yellow, and Critical Red Zones
     const gaugeX = width * 0.5;
-    const gaugeY = L.damTop + 52;
-    const gaugeR = Math.max(20, Math.min(28, width * 0.024));
-    ctx.fillStyle = '#12202b';
+    const gaugeY = L.damTop + 44;
+    const gaugeR = Math.max(30, Math.min(44, width * 0.036));
+    const pNorm = Math.max(0, Math.min(1, state.pressure / 100));
+    const isCritZone = pNorm >= 0.8;
+    const isWarnZone = pNorm >= 0.55 && !isCritZone;
+    const zoneColor = isCritZone ? '#ff4f5e' : isWarnZone ? '#f5c15d' : '#58e19b';
+    const zoneLabel = isCritZone ? 'CRIT' : isWarnZone ? 'WARN' : 'SAFE';
+
+    ctx.save();
+
+    // Critical red outer warning halo when needle is in the red zone
+    if (isCritZone) {
+      const pulse = 0.25 + 0.25 * Math.sin(state.time * 10);
+      const critGlow = ctx.createRadialGradient(gaugeX, gaugeY, gaugeR * 0.7, gaugeX, gaugeY, gaugeR + 18);
+      critGlow.addColorStop(0, `rgba(255, 79, 94, ${pulse})`);
+      critGlow.addColorStop(1, 'rgba(255, 79, 94, 0)');
+      ctx.fillStyle = critGlow;
+      ctx.beginPath();
+      ctx.arc(gaugeX, gaugeY, gaugeR + 18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Brushed-steel outer bezel
+    const bezelGrad = ctx.createLinearGradient(gaugeX - gaugeR, gaugeY - gaugeR, gaugeX + gaugeR, gaugeY + gaugeR);
+    bezelGrad.addColorStop(0, '#6a8292');
+    bezelGrad.addColorStop(0.5, '#2b3e4b');
+    bezelGrad.addColorStop(1, '#12202a');
+    ctx.fillStyle = bezelGrad;
     ctx.beginPath();
-    ctx.arc(gaugeX, gaugeY, gaugeR + 4, 0, Math.PI * 2);
+    ctx.arc(gaugeX, gaugeY, gaugeR + 6, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(148, 204, 224, 0.4)';
-    ctx.lineWidth = 2;
+
+    // Dark recessed dial face
+    ctx.fillStyle = '#0a1822';
+    ctx.beginPath();
+    ctx.arc(gaugeX, gaugeY, gaugeR + 1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3 Color-Coded Arc Zones: Green (0–55%), Yellow (55–80%), Critical Red (80–100%)
+    const startA = Math.PI * 0.75;
+    const sweep = Math.PI * 1.5;
+    const arcR = gaugeR - 6;
+    const arcW = Math.max(6, gaugeR * 0.19);
+    const greenEnd = startA + sweep * 0.55;
+    const yellowEnd = startA + sweep * 0.80;
+    const redEnd = startA + sweep;
+
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = arcW;
+
+    // Green safe zone
+    ctx.strokeStyle = isCritZone || isWarnZone ? 'rgba(88, 225, 155, 0.42)' : '#58e19b';
+    ctx.beginPath();
+    ctx.arc(gaugeX, gaugeY, arcR, startA, greenEnd - 0.02);
     ctx.stroke();
 
-    const startA = Math.PI * 0.8;
-    const sweep = Math.PI * 1.4;
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 4;
+    // Yellow caution zone
+    ctx.strokeStyle = isWarnZone ? '#f5c15d' : 'rgba(245, 193, 93, 0.42)';
     ctx.beginPath();
-    ctx.arc(gaugeX, gaugeY, gaugeR - 4, startA, startA + sweep);
+    ctx.arc(gaugeX, gaugeY, arcR, greenEnd + 0.02, yellowEnd - 0.02);
     ctx.stroke();
 
-    const pNorm = state.pressure / 100;
-    ctx.strokeStyle = pNorm > 0.82 ? '#ff4f5e' : pNorm > 0.65 ? '#f5c15d' : '#58e19b';
+    // Critical red zone
+    ctx.strokeStyle = isCritZone ? '#ff4f5e' : 'rgba(255, 79, 94, 0.48)';
     ctx.beginPath();
-    ctx.arc(gaugeX, gaugeY, gaugeR - 4, startA, startA + sweep * pNorm);
+    ctx.arc(gaugeX, gaugeY, arcR, yellowEnd + 0.02, redEnd);
     ctx.stroke();
 
-    // Needle
-    const na = startA + sweep * pNorm;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    // Radial tick marks every 10%
+    for (let t = 0; t <= 10; t++) {
+      const ta = startA + sweep * (t / 10);
+      const major = t % 2 === 0;
+      const rIn = arcR - arcW * 0.5 - (major ? 4.5 : 2.5);
+      const rOut = arcR + arcW * 0.5 - 0.5;
+      ctx.strokeStyle = major ? 'rgba(235, 248, 255, 0.82)' : 'rgba(200, 228, 240, 0.4)';
+      ctx.lineWidth = major ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(gaugeX + Math.cos(ta) * rIn, gaugeY + Math.sin(ta) * rIn);
+      ctx.lineTo(gaugeX + Math.cos(ta) * rOut, gaugeY + Math.sin(ta) * rOut);
+      ctx.stroke();
+    }
+
+    // Dial needle (with subtle tremor when in critical red zone)
+    const jitter = isCritZone ? Math.sin(state.time * 42) * 0.028 : 0;
+    const na = startA + sweep * pNorm + jitter;
+    const needleLen = arcR - 2;
+    ctx.strokeStyle = isCritZone ? '#ff7a86' : '#ffffff';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(gaugeX, gaugeY);
-    ctx.lineTo(gaugeX + Math.cos(na) * (gaugeR - 7), gaugeY + Math.sin(na) * (gaugeR - 7));
+    ctx.moveTo(gaugeX - Math.cos(na) * 6, gaugeY - Math.sin(na) * 6);
+    ctx.lineTo(gaugeX + Math.cos(na) * needleLen, gaugeY + Math.sin(na) * needleLen);
     ctx.stroke();
+
+    // Center brass pivot hub
+    ctx.fillStyle = '#d4a657';
+    ctx.beginPath();
+    ctx.arc(gaugeX, gaugeY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#182834';
+    ctx.beginPath();
+    ctx.arc(gaugeX, gaugeY, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Numeric percentage & status label at bottom of dial
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = zoneColor;
+    ctx.font = `800 ${Math.max(10, Math.round(gaugeR * 0.30))}px "Inter", system-ui, sans-serif`;
+    ctx.fillText(`${Math.round(state.pressure)}%`, gaugeX, gaugeY + gaugeR * 0.42);
+
+    ctx.font = '800 7px "Inter", system-ui, sans-serif';
+    ctx.fillStyle = zoneColor;
+    ctx.fillText(zoneLabel, gaugeX, gaugeY + gaugeR * 0.68);
+
+    // Corner bezel rivets
+    ctx.fillStyle = 'rgba(220, 238, 248, 0.45)';
+    for (let r = 0; r < 4; r++) {
+      const ra = Math.PI * 0.25 + r * Math.PI * 0.5;
+      ctx.beginPath();
+      ctx.arc(gaugeX + Math.cos(ra) * (gaugeR + 3.5), gaugeY + Math.sin(ra) * (gaugeR + 3.5), 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
 
     // Emergency Purge Blast Jet
     if (state.purgeTimer > 0) {
