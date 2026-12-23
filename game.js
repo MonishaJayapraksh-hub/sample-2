@@ -296,6 +296,10 @@
       { id: 1, label: 'RIG B', xNorm: 0.50, vx: 0, tilt: 0, bobOffset: 2.1, color: '#f5c15d', wakeTimer: 0, steamTimer: 0.6, pressure: 54, targetPressure: 54, balanced: false },
       { id: 2, label: 'RIG C', xNorm: 0.72, vx: 0, tilt: 0, bobOffset: 4.2, color: '#58e19b', wakeTimer: 0, steamTimer: 1.0, pressure: 42, targetPressure: 42, balanced: false },
     ],
+    manifoldLinks: [
+      { a: 0, b: 1, flow: 0, pulse: 0 },
+      { a: 1, b: 2, flow: 0, pulse: 0 },
+    ],
     wakes: [],
     iceFloes: [],
     spray: [],
@@ -459,6 +463,11 @@
       rig.steamTimer = i * 0.35;
       rig.pressure = rigStartP[i];
       rig.targetPressure = rigStartP[i];
+      rig.balanced = false;
+    });
+    state.manifoldLinks.forEach((link) => {
+      link.flow = 0;
+      link.pulse = 0;
     });
 
     syncHUD();
@@ -548,14 +557,39 @@
     audio.unlock();
     state.activeRig = index;
     const next = Math.max(0, Math.min(100, rig.targetPressure + delta));
+    const applied = next - rig.targetPressure;
     rig.targetPressure = next;
-    // Also nudge overall reservoir pressure slightly so the controls feel connected
-    state.pressure = Math.max(0, Math.min(100, state.pressure + delta * 0.18));
-    audio.playClick(delta > 0 ? 1.15 : 0.78);
+
+    // Ripple pressure changes into directly connected neighboring rigs via manifold pipes
+    const coupling = 0.32;
     const L = getLayout();
+    state.manifoldLinks.forEach((link) => {
+      if (link.a === index || link.b === index) {
+        const neighborIdx = link.a === index ? link.b : link.a;
+        const neighbor = state.rigs[neighborIdx];
+        if (!neighbor) return;
+        const transfer = applied * coupling;
+        neighbor.targetPressure = Math.max(0, Math.min(100, neighbor.targetPressure + transfer));
+        const dir = link.a === index ? 1 : -1;
+        link.flow = dir * Math.sign(applied || delta);
+        link.pulse = 1.0;
+        if (Math.abs(transfer) >= 1) {
+          addFloatText(
+            width * neighbor.xNorm,
+            L.waterLevelY - 46,
+            `${transfer > 0 ? '+' : ''}${Math.round(transfer)}%`,
+            'rgba(182, 232, 250, 0.85)'
+          );
+        }
+      }
+    });
+
+    // Also nudge overall reservoir pressure slightly so the controls feel connected
+    state.pressure = Math.max(0, Math.min(100, state.pressure + delta * 0.16));
+    audio.playClick(delta > 0 ? 1.15 : 0.78);
     addFloatText(
       width * rig.xNorm,
-      L.waterLevelY - 56,
+      L.waterLevelY - 58,
       `${delta > 0 ? '+' : ''}${delta}% PSI`,
       delta > 0 ? '#ff9c42' : '#6fe3ff'
     );
@@ -1687,6 +1721,23 @@
 
     updateRigsAmbient(dt);
 
+    // Continuous hydrostatic coupling across connected manifold pipes
+    const eqRate = 0.08; // Gentle transfer rate between adjacent tanks
+    state.manifoldLinks.forEach((link) => {
+      const ra = state.rigs[link.a];
+      const rb = state.rigs[link.b];
+      if (!ra || !rb) return;
+      const diff = ra.pressure - rb.pressure;
+      const transfer = diff * eqRate * dt;
+      ra.targetPressure = Math.max(0, Math.min(100, ra.targetPressure - transfer));
+      rb.targetPressure = Math.max(0, Math.min(100, rb.targetPressure + transfer));
+
+      // Blend live visual flow with recent impulse pulses
+      link.pulse = Math.max(0, link.pulse - dt * 1.4);
+      const steadyFlow = Math.max(-1, Math.min(1, diff / 22));
+      link.flow += (steadyFlow - link.flow) * Math.min(1, dt * (link.pulse > 0.1 ? 1.2 : 4.5));
+    });
+
     // Extra bonus when all 3 floating rig U-tubes are equal simultaneously
     if (state.rigs.every((r) => r.balanced)) {
       state.score += 40 * dt;
@@ -1841,6 +1892,126 @@
     ctx.restore();
   }
 
+  function drawManifoldPipes(L) {
+    const waveAmp = 2.2 + (state.pressure / 100) * 5.8 + (state.purgeTimer > 0 ? 4 : 0);
+
+    const getRigAnchor = (rig) => {
+      const rx = width * rig.xNorm;
+      const waterY =
+        L.waterLevelY +
+        Math.sin(rx * 0.025 + state.time * 2.6) * waveAmp +
+        Math.cos(rx * 0.052 - state.time * 1.9) * (waveAmp * 0.45);
+      const bobY = waterY + Math.sin(state.time * 2.2 + rig.bobOffset) * 2.6;
+      return { x: rx, y: bobY - 11 };
+    };
+
+    const evalQuad = (x0, y0, cx, cy, x1, y1, t) => {
+      const mt = 1 - t;
+      return {
+        x: mt * mt * x0 + 2 * mt * t * cx + t * t * x1,
+        y: mt * mt * y0 + 2 * mt * t * cy + t * t * y1,
+      };
+    };
+
+    state.manifoldLinks.forEach((link) => {
+      const ra = state.rigs[link.a];
+      const rb = state.rigs[link.b];
+      if (!ra || !rb) return;
+
+      const pa = getRigAnchor(ra);
+      const pb = getRigAnchor(rb);
+      const leftToRight = pa.x <= pb.x;
+      const x0 = pa.x + (leftToRight ? 24 : -24);
+      const y0 = pa.y;
+      const x1 = pb.x + (leftToRight ? -24 : 24);
+      const y1 = pb.y;
+      const cx = (x0 + x1) * 0.5;
+      const span = Math.abs(x1 - x0);
+      const sag = Math.min(26, Math.max(10, span * 0.14));
+      const cy = Math.max(y0, y1) + sag;
+
+      const diff = ra.pressure - rb.pressure;
+      const isEqualized = Math.abs(diff) <= 5;
+      const isHigh = Math.max(ra.pressure, rb.pressure) >= 82;
+      const coreColor = isEqualized
+        ? '#58e19b'
+        : isHigh
+        ? '#ff9c42'
+        : diff >= 0
+        ? ra.color
+        : rb.color;
+
+      ctx.save();
+      ctx.lineCap = 'round';
+
+      // Outer armored flexible pipe casing
+      ctx.strokeStyle = '#182834';
+      ctx.lineWidth = 7.5;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x1, y1);
+      ctx.stroke();
+
+      // Subtle highlight rim along pipe casing
+      ctx.strokeStyle = isEqualized ? 'rgba(88, 225, 155, 0.5)' : 'rgba(148, 204, 224, 0.32)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x1, y1);
+      ctx.stroke();
+
+      // Pressurized inner fluid conduit
+      ctx.strokeStyle = `${coreColor}44`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x1, y1);
+      ctx.stroke();
+
+      // Animated directional pressure-transfer pulses traveling along the pipe
+      const flowMag = Math.abs(link.flow);
+      const speed = 0.25 + flowMag * 0.95 + link.pulse * 0.85;
+      const dir = link.flow >= 0 ? 1 : -1;
+      for (let p = 0; p < 4; p++) {
+        const raw = (state.time * speed * dir + p * 0.25) % 1;
+        const t = raw < 0 ? raw + 1 : raw;
+        const pt = evalQuad(x0, y0, cx, cy, x1, y1, t);
+        ctx.fillStyle = coreColor;
+        ctx.globalAlpha = isEqualized ? 0.55 : 0.9;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, isEqualized ? 1.8 : 2.5 + link.pulse * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Brass union flange collars where the pipe couples into each rig tank
+      ctx.fillStyle = '#d4a657';
+      ctx.beginPath();
+      ctx.arc(x0, y0, 3.6, 0, Math.PI * 2);
+      ctx.arc(x1, y1, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inline pressure-direction valve badge at pipe midpoint
+      const mid = evalQuad(x0, y0, cx, cy, x1, y1, 0.5);
+      ctx.fillStyle = 'rgba(7, 19, 28, 0.9)';
+      ctx.strokeStyle = coreColor;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(mid.x, mid.y, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = coreColor;
+      ctx.font = '800 9px "Inter", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const arrow = isEqualized ? '=' : link.flow >= 0 ? (leftToRight ? '▸' : '◂') : (leftToRight ? '◂' : '▸');
+      ctx.fillText(arrow, mid.x, mid.y + 0.5);
+
+      ctx.restore();
+    });
+  }
+
   function drawGlacierFloeRigs(L) {
     // Draw trailing water wakes beneath the floating rigs
     ctx.save();
@@ -1854,6 +2025,9 @@
       ctx.stroke();
     }
     ctx.restore();
+
+    // Draw pressurized manifold pipes linking neighboring rig tanks
+    drawManifoldPipes(L);
 
     const waveAmp = 2.2 + (state.pressure / 100) * 5.8 + (state.purgeTimer > 0 ? 4 : 0);
 
