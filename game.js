@@ -206,6 +206,22 @@
       });
     }
 
+    playCalve() {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(92, now);
+      osc.frequency.exponentialRampToValueAtTime(28, now + 0.9);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.05);
+    }
+
     playBlowout() {
       if (this.muted || !this.ctx) return;
       const now = this.ctx.currentTime;
@@ -346,6 +362,9 @@
       { id: 0, xNorm: 0.39, vx: 0.024, halfW: 24, height: 42, bobOffset: 0.8, blocking: false, blockCooldown: 0 },
       { id: 1, xNorm: 0.61, vx: -0.020, halfW: 28, height: 48, bobOffset: 3.1, blocking: false, blockCooldown: 0 },
     ],
+    channelBlockage: 14, // 0..100% gradually choked by calving glacier slabs
+    calvingTimer: 7.5,
+    calving: null,       // { phase: 'crack'|'fall', t: 0, dur: 1.0, xNorm: 0.5, y: 0, vy: 0, rot: 0, size: 22 }
     iceFloes: [],
     spray: [],
     weather: [],
@@ -453,7 +472,30 @@
     state.purgeCooldown = PURGE_COOLDOWN;
     state.shake = Math.max(state.shake, 10);
     audio.playPurge();
-    showToast('EMERGENCY PURGE ENGAGED', 1.6);
+    // Emergency Purge blasts back drifting channel ice blockage
+    if (state.channelBlockage > 0) {
+      state.channelBlockage = Math.max(0, state.channelBlockage - 28);
+    }
+    if (state.icebergs.length > 2) {
+      const removed = state.icebergs.pop();
+      const bx = width * removed.xNorm;
+      const by = getLayout().waterLevelY - 12;
+      for (let i = 0; i < 16; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 70 + Math.random() * 140;
+        state.spray.push({
+          x: bx,
+          y: by,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 60,
+          size: 3 + Math.random() * 5,
+          life: 0.55 + Math.random() * 0.35,
+          maxLife: 0.9,
+          color: '#d8f8ff',
+        });
+      }
+    }
+    showToast('EMERGENCY PURGE · ICE CLEARED', 1.8);
     addFloatText(width * 0.5, height * 0.34, '−PRESSURE PURGE', '#ff9c42');
   }
 
@@ -524,6 +566,9 @@
       { id: 0, xNorm: 0.39, vx: 0.024, halfW: 24, height: 42, bobOffset: 0.8, blocking: false, blockCooldown: 0 },
       { id: 1, xNorm: 0.61, vx: -0.020, halfW: 28, height: 48, bobOffset: 3.1, blocking: false, blockCooldown: 0 },
     ];
+    state.channelBlockage = 14;
+    state.calvingTimer = 7.5;
+    state.calving = null;
 
     syncHUD();
   }
@@ -897,6 +942,7 @@
 
     // Arrow key navigation for the selected floating glacier-floe rig
     updateIcebergs(dt);
+    updateCalving(dt);
     updateRigs(dt);
 
     // Phase progression
@@ -1287,6 +1333,7 @@
     drawSkyAndAurora();
     drawArcticMountainsAndGlaciers();
     drawNarrowChannelWater(L);
+    drawCalvingAndBlockage(L);
     drawReservoir(L);
     drawGlacierFloeRigs(L);
     drawIcebergs(L);
@@ -1726,6 +1773,203 @@
       else ctx.lineTo(x, wy);
     }
     ctx.stroke();
+  }
+
+  function updateCalving(dt) {
+    if (!state.calving) {
+      state.calvingTimer -= dt;
+      if (state.calvingTimer <= 0) {
+        state.calving = {
+          phase: 'crack',
+          t: 0,
+          dur: 1.05,
+          xNorm: 0.43 + Math.random() * 0.14,
+          y: height * 0.255,
+          vy: 0,
+          rot: 0,
+          size: 16 + Math.random() * 10,
+        };
+        state.shake = Math.max(state.shake, 4.5);
+        audio.playCalve();
+        showToast('GLACIER CALVING!', 1.8);
+      }
+      return;
+    }
+
+    const c = state.calving;
+    c.t += dt;
+    const splashY = height * 0.365;
+
+    if (c.phase === 'crack') {
+      // Shed fine ice dust down the calving face during fracture
+      if (Math.random() < 0.65 && state.spray.length < 320) {
+        state.spray.push({
+          x: width * c.xNorm + (Math.random() - 0.5) * 18,
+          y: height * (0.24 + Math.random() * 0.11),
+          vx: (Math.random() - 0.5) * 28,
+          vy: 25 + Math.random() * 45,
+          size: 2 + Math.random() * 3,
+          life: 0.45 + Math.random() * 0.3,
+          maxLife: 0.75,
+          color: 'rgba(220, 248, 255, 0.85)',
+        });
+      }
+      if (c.t >= c.dur) {
+        c.phase = 'fall';
+        c.t = 0;
+        c.y = height * 0.27;
+        c.vy = 20;
+      }
+    } else if (c.phase === 'fall') {
+      c.vy += 320 * dt;
+      c.y += c.vy * dt;
+      c.rot += 1.45 * dt;
+
+      if (c.y >= splashY) {
+        const sx = width * c.xNorm;
+        state.shake = Math.max(state.shake, 9);
+        state.shockwaves.push({ x: sx, y: splashY, r: 6, speed: 190, life: 0.6, maxLife: 0.6, color: '#a8ebff' });
+
+        // Tall calving splash plume into the upper fjord channel
+        for (let i = 0; i < 24; i++) {
+          const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.15;
+          const spd = 75 + Math.random() * 145;
+          state.spray.push({
+            x: sx + (Math.random() - 0.5) * 16,
+            y: splashY,
+            vx: Math.cos(angle) * spd,
+            vy: Math.sin(angle) * spd,
+            size: 3.5 + Math.random() * 5.5,
+            life: 0.55 + Math.random() * 0.45,
+            maxLife: 1.0,
+            color: i % 2 === 0 ? '#eafaff' : '#8edcf5',
+          });
+        }
+
+        // Gradually increase fjord channel ice blockage
+        state.channelBlockage = Math.min(100, state.channelBlockage + 18);
+        addFloatText(sx, splashY - 18, '+18% CHANNEL ICE', '#9ee6f7');
+
+        // Spawn a new drifting iceberg into the reservoir (capped at 5)
+        if (state.icebergs.length < 5) {
+          const dir = Math.random() < 0.5 ? 1 : -1;
+          state.icebergs.push({
+            id: Date.now() % 100000,
+            xNorm: Math.max(0.24, Math.min(0.76, c.xNorm)),
+            vx: dir * (0.016 + Math.random() * 0.014),
+            halfW: 19 + Math.random() * 8,
+            height: 34 + Math.random() * 12,
+            bobOffset: Math.random() * Math.PI * 2,
+            blocking: false,
+            blockCooldown: 0,
+          });
+        }
+
+        // Glacial surge nudges inflow/pressure slightly upward
+        state.pressure = Math.min(96, state.pressure + 4.5);
+
+        state.calving = null;
+        state.calvingTimer = 11 + Math.random() * 5;
+      }
+    }
+  }
+
+  function drawCalvingAndBlockage(L) {
+    const topY = height * 0.35;
+    const botY = Math.max(L.waterLevelY + 6, height * 0.42);
+    const blk = state.channelBlockage / 100;
+
+    // 1. Gradually encroaching glacial ice pack wedges narrowing the upper fjord channel
+    if (blk > 0.02) {
+      const encroach = (width * 0.16) * blk;
+      ctx.save();
+      ctx.fillStyle = 'rgba(204, 240, 252, 0.55)';
+      ctx.strokeStyle = 'rgba(130, 214, 242, 0.72)';
+      ctx.lineWidth = 1.4;
+
+      // Left channel ice shelf wedge
+      ctx.beginPath();
+      ctx.moveTo(width * 0.14, botY);
+      ctx.lineTo(width * 0.39, topY + 2);
+      ctx.lineTo(width * 0.39 + encroach * 0.55, topY + 8);
+      ctx.lineTo(width * 0.25 + encroach, (topY + botY) * 0.52);
+      ctx.lineTo(width * 0.18 + encroach * 0.85, botY - 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Right channel ice shelf wedge
+      ctx.beginPath();
+      ctx.moveTo(width * 0.86, botY);
+      ctx.lineTo(width * 0.61, topY + 2);
+      ctx.lineTo(width * 0.61 - encroach * 0.55, topY + 8);
+      ctx.lineTo(width * 0.75 - encroach, (topY + botY) * 0.52);
+      ctx.lineTo(width * 0.82 - encroach * 0.85, botY - 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Compact Channel Blockage bar just beneath the glacier wall
+      const barW = Math.min(180, width * 0.18);
+      const barX = width * 0.5 - barW * 0.5;
+      const barY = height * 0.31;
+      ctx.fillStyle = 'rgba(7, 19, 28, 0.78)';
+      ctx.strokeStyle = blk >= 0.7 ? '#ff9c42' : 'rgba(148, 204, 224, 0.38)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW, 13, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = blk >= 0.7 ? '#ff9c42' : '#7fdcf7';
+      ctx.beginPath();
+      ctx.roundRect(barX + 2, barY + 2, Math.max(4, (barW - 4) * blk), 9, 4);
+      ctx.fill();
+
+      ctx.fillStyle = '#edf8fc';
+      ctx.font = '800 8px "Inter", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`CHANNEL ICE ${Math.round(state.channelBlockage)}%`, width * 0.5, barY + 6.8);
+      ctx.restore();
+    }
+
+    // 2. Active Calving Animation (fracture glow & falling glacier slab)
+    const c = state.calving;
+    if (!c) return;
+    const cx = width * c.xNorm;
+
+    if (c.phase === 'crack') {
+      const flicker = 0.5 + 0.5 * Math.sin(state.time * 32);
+      ctx.save();
+      ctx.strokeStyle = `rgba(225, 252, 255, ${0.55 + flicker * 0.45})`;
+      ctx.lineWidth = 2.5 + flicker * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 4, height * 0.22);
+      ctx.lineTo(cx + 5, height * 0.265);
+      ctx.lineTo(cx - 3, height * 0.305);
+      ctx.lineTo(cx + 4, height * 0.355);
+      ctx.stroke();
+      ctx.restore();
+    } else if (c.phase === 'fall') {
+      ctx.save();
+      ctx.translate(cx, c.y);
+      ctx.rotate(c.rot);
+      const s = c.size;
+      ctx.fillStyle = '#dff8ff';
+      ctx.strokeStyle = '#6ad4f5';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.65, -s * 0.45);
+      ctx.lineTo(s * 0.2, -s * 0.72);
+      ctx.lineTo(s * 0.75, -s * 0.15);
+      ctx.lineTo(s * 0.45, s * 0.58);
+      ctx.lineTo(-s * 0.55, s * 0.45);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function updateIcebergs(dt) {
