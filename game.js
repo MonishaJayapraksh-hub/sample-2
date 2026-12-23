@@ -17,7 +17,10 @@
   const startBtn = document.getElementById('startBtn');
   const resumeBtn = document.getElementById('resumeBtn');
   const restartPauseBtn = document.getElementById('restartPauseBtn');
+  const nextLevelBtn = document.getElementById('nextLevelBtn');
   const retryBtn = document.getElementById('retryBtn');
+  const startLevelName = document.getElementById('startLevelName');
+  const levelBtns = Array.from(document.querySelectorAll('.lvl-btn'));
   const muteBtn = document.getElementById('muteBtn');
   const pauseBtn = document.getElementById('pauseBtn');
   const purgeBtn = document.getElementById('purgeBtn');
@@ -82,6 +85,89 @@
   const PHASE_DURATION = 22;
   const SHIFT_DURATION = 120; // 2:00 countdown shift timer
   const ALL_BALANCED_WIN_TIME = 3.0; // Hold all 3 rigs balanced with clear routes to win
+
+  // Five solvable levels with escalating difficulty, calving rate, and faster icebergs
+  const LEVELS = [
+    {
+      name: 'CALM INLET',
+      duration: 120,
+      gates: [32, 42, 24],
+      rigPressures: [44, 54, 42],
+      basePressure: 48,
+      climbBase: 0.55,
+      inflowBonus: 0,
+      calveInterval: 15,
+      startBlockage: 8,
+      icebergs: [
+        { xNorm: 0.39, vx: 0.022, halfW: 22, height: 38 },
+        { xNorm: 0.61, vx: -0.020, halfW: 24, height: 42 },
+      ],
+    },
+    {
+      name: 'DRIFT PASSAGE',
+      duration: 110,
+      gates: [28, 48, 22],
+      rigPressures: [38, 62, 40],
+      basePressure: 52,
+      climbBase: 0.78,
+      inflowBonus: 2.5,
+      calveInterval: 12.5,
+      startBlockage: 14,
+      icebergs: [
+        { xNorm: 0.36, vx: 0.036, halfW: 23, height: 40 },
+        { xNorm: 0.64, vx: -0.034, halfW: 26, height: 44 },
+      ],
+    },
+    {
+      name: 'NARROW GORGE',
+      duration: 100,
+      gates: [26, 52, 28],
+      rigPressures: [34, 68, 36],
+      basePressure: 56,
+      climbBase: 1.02,
+      inflowBonus: 5.0,
+      calveInterval: 10.5,
+      startBlockage: 20,
+      icebergs: [
+        { xNorm: 0.34, vx: 0.052, halfW: 22, height: 42 },
+        { xNorm: 0.54, vx: -0.048, halfW: 20, height: 36 },
+        { xNorm: 0.70, vx: -0.054, halfW: 24, height: 46 },
+      ],
+    },
+    {
+      name: 'CALVING FRONT',
+      duration: 90,
+      gates: [44, 26, 38],
+      rigPressures: [72, 32, 66],
+      basePressure: 60,
+      climbBase: 1.28,
+      inflowBonus: 7.5,
+      calveInterval: 8.5,
+      startBlockage: 26,
+      icebergs: [
+        { xNorm: 0.32, vx: 0.068, halfW: 23, height: 44 },
+        { xNorm: 0.52, vx: 0.062, halfW: 21, height: 39 },
+        { xNorm: 0.71, vx: -0.070, halfW: 25, height: 48 },
+      ],
+    },
+    {
+      name: 'POLAR SURGE',
+      duration: 80,
+      gates: [48, 34, 42],
+      rigPressures: [76, 28, 70],
+      basePressure: 64,
+      climbBase: 1.52,
+      inflowBonus: 10.0,
+      calveInterval: 7.0,
+      startBlockage: 30,
+      icebergs: [
+        { xNorm: 0.28, vx: 0.086, halfW: 20, height: 40 },
+        { xNorm: 0.44, vx: -0.080, halfW: 21, height: 42 },
+        { xNorm: 0.60, vx: 0.084, halfW: 22, height: 44 },
+        { xNorm: 0.75, vx: -0.090, halfW: 23, height: 46 },
+      ],
+    },
+  ];
 
   // ---------------------------------------------------------------------------
   // Procedural Web Audio Engine
@@ -323,6 +409,7 @@
 
   const state = {
     mode: 'title', // 'title' | 'playing' | 'paused' | 'gameover'
+    levelIndex: 0,
     time: 0,
     elapsed: 0,
     timeLeft: SHIFT_DURATION,
@@ -513,16 +600,17 @@
   // Game Lifecycle
   // ---------------------------------------------------------------------------
   function resetGame() {
+    const lvl = LEVELS[state.levelIndex] || LEVELS[0];
     state.elapsed = 0;
-    state.timeLeft = SHIFT_DURATION;
+    state.timeLeft = lvl.duration;
     state.pressureEscalation = 0;
     state.allBalancedTimer = 0;
     state.score = 0;
-    state.pressure = 50;
+    state.pressure = lvl.basePressure;
     state.pressureVel = 0;
-    state.phaseIndex = 0;
+    state.phaseIndex = Math.min(state.levelIndex, PHASES.length - 1);
     state.phaseTimer = PHASE_DURATION;
-    state.inflow = 17;
+    state.inflow = 17 + lvl.inflowBonus;
     state.targetOutput = 46;
     state.nextTargetTimer = 7;
     state.integrity = 3;
@@ -530,7 +618,7 @@
     state.purgeTimer = 0;
     state.purgeCooldown = 0;
     state.iceCleared = 0;
-    state.iceSpawnTimer = 3.8;
+    state.iceSpawnTimer = Math.max(2.0, 4.0 - state.levelIndex * 0.4);
     state.shake = 0;
     state.flashRed = 0;
     state.blowoutFlash = 0;
@@ -541,7 +629,7 @@
     state.floats = [];
     state.dragGate = -1;
 
-    const starts = [30, 40, 20];
+    const starts = lvl.gates;
     state.gates.forEach((g, i) => {
       g.opening = starts[i];
       g.target = starts[i];
@@ -555,7 +643,7 @@
     });
 
     const rigStartX = [0.28, 0.50, 0.72];
-    const rigStartP = [48, 54, 42];
+    const rigStartP = lvl.rigPressures;
     state.activeRig = 1;
     state.wakes = [];
     state.rigs.forEach((rig, i) => {
@@ -575,15 +663,29 @@
       link.pulse = 0;
       link.blocked = false;
     });
-    state.icebergs = [
-      { id: 0, xNorm: 0.39, vx: 0.024, halfW: 24, height: 42, bobOffset: 0.8, blocking: false, blockCooldown: 0 },
-      { id: 1, xNorm: 0.61, vx: -0.020, halfW: 28, height: 48, bobOffset: 3.1, blocking: false, blockCooldown: 0 },
-    ];
-    state.channelBlockage = 14;
-    state.calvingTimer = 7.5;
+    state.icebergs = lvl.icebergs.map((b, idx) => ({
+      id: idx,
+      xNorm: b.xNorm,
+      vx: b.vx,
+      halfW: b.halfW,
+      height: b.height,
+      bobOffset: idx * 2.1,
+      blocking: false,
+      blockCooldown: 0,
+    }));
+    state.channelBlockage = lvl.startBlockage;
+    state.calvingTimer = lvl.calveInterval * 0.7;
     state.calving = null;
 
     syncHUD();
+  }
+
+  function selectLevel(idx) {
+    state.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, idx));
+    levelBtns.forEach((btn, i) => btn.classList.toggle('active', i === state.levelIndex));
+    if (startLevelName) {
+      startLevelName.textContent = `LEVEL ${state.levelIndex + 1} · ${LEVELS[state.levelIndex].name}`;
+    }
   }
 
   function startGame() {
@@ -595,7 +697,8 @@
     gameOverOverlay.classList.add('hidden');
     hud.classList.remove('hidden');
     controls.classList.remove('hidden');
-    showToast('CALM MELT · MATCH TARGET MW', 2.2);
+    const lvl = LEVELS[state.levelIndex];
+    showToast(`LVL ${state.levelIndex + 1} · ${lvl.name}`, 2.2);
   }
 
   function togglePause() {
@@ -669,6 +772,12 @@
       failDesc.textContent = 'Reservoir pressure dropped too low to drive the fjord turbines.';
     }
 
+    const won = reason === 'all_balanced' || reason === 'complete';
+    if (nextLevelBtn) {
+      const hasNext = won && state.levelIndex < LEVELS.length - 1;
+      nextLevelBtn.classList.toggle('hidden', !hasNext);
+    }
+
     finalScore.textContent = roundedScore.toLocaleString();
     finalBest.textContent = state.best.toLocaleString();
     startBest.textContent = state.best.toLocaleString();
@@ -681,6 +790,19 @@
   // ---------------------------------------------------------------------------
   startBtn.addEventListener('click', startGame);
   retryBtn.addEventListener('click', startGame);
+  if (nextLevelBtn) {
+    nextLevelBtn.addEventListener('click', () => {
+      selectLevel(state.levelIndex + 1);
+      startGame();
+    });
+  }
+  levelBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      audio.playClick(1.1);
+      selectLevel(parseInt(btn.dataset.level || '0', 10));
+    });
+  });
   resumeBtn.addEventListener('click', togglePause);
   restartPauseBtn.addEventListener('click', startGame);
   pauseBtn.addEventListener('click', togglePause);
@@ -971,9 +1093,10 @@
       return;
     }
 
+    const lvl = LEVELS[state.levelIndex] || LEVELS[0];
     state.elapsed += dt;
     state.timeLeft = Math.max(0, state.timeLeft - dt);
-    state.pressureEscalation = Math.min(1, state.elapsed / SHIFT_DURATION);
+    state.pressureEscalation = Math.min(1, state.elapsed / lvl.duration);
 
     // Countdown shift complete!
     if (state.timeLeft <= 0) {
@@ -1031,7 +1154,7 @@
 
     // Smoothly shift inflow inside phase band and ramp upward as countdown progresses
     const waveMod = Math.sin(state.elapsed * 0.45) * 0.5 + 0.5;
-    const rampBonus = Math.min(10, state.elapsed * 0.045) + state.pressureEscalation * 8.5 + (state.channelBlockage / 100) * 4.5;
+    const rampBonus = Math.min(10, state.elapsed * 0.045) + lvl.inflowBonus + state.pressureEscalation * 8.5 + (state.channelBlockage / 100) * 4.5;
     const desiredInflow = phase.minInflow + (phase.maxInflow - phase.minInflow) * waveMod + rampBonus;
     state.inflow += (desiredInflow - state.inflow) * Math.min(1, dt * 1.4);
 
@@ -1335,7 +1458,7 @@
     targetZone.style.left = `${Math.max(0, state.targetOutput - 11)}%`;
     targetZone.style.width = '22%';
 
-    phaseBadge.textContent = PHASES[state.phaseIndex].name;
+    phaseBadge.textContent = `LVL ${state.levelIndex + 1} · ${LEVELS[state.levelIndex].name}`;
     hudScore.textContent = Math.floor(state.score).toLocaleString();
     hudTime.textContent = formatTime(state.elapsed);
     if (hudCountdown) {
@@ -2011,7 +2134,7 @@
         state.pressure = Math.min(96, state.pressure + 4.5);
 
         state.calving = null;
-        state.calvingTimer = 11 + Math.random() * 5;
+        state.calvingTimer = (LEVELS[state.levelIndex]?.calveInterval || 11) + Math.random() * 3.5;
       }
     }
   }
@@ -2233,11 +2356,12 @@
         }
       });
 
-      // Gradually increase each rig's simulated pressure as the countdown escalates
+      // Gradually increase each rig's simulated pressure as the level & countdown escalate
       if (state.mode === 'playing') {
+        const lvl = LEVELS[state.levelIndex] || LEVELS[0];
         const rigFactor = 0.85 + r.id * 0.16;
         const blockageBoost = (state.channelBlockage / 100) * 0.65;
-        const climbRate = (0.75 + state.pressureEscalation * 1.45 + blockageBoost) * rigFactor;
+        const climbRate = (lvl.climbBase + state.pressureEscalation * 1.4 + blockageBoost) * rigFactor;
         r.targetPressure = Math.min(100, r.targetPressure + climbRate * dt);
       }
 

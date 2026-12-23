@@ -795,6 +795,46 @@ h2 {
   color: var(--text-dim);
 }
 
+.level-select {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.lvl-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 204, 224, 0.3);
+  background: rgba(14, 34, 48, 0.78);
+  color: var(--text-dim);
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.lvl-btn:hover {
+  border-color: var(--accent-ice);
+  color: var(--text-main);
+}
+
+.lvl-btn.active {
+  background: rgba(73, 209, 242, 0.24);
+  border-color: var(--accent-ice);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(73, 209, 242, 0.38);
+}
+
+.level-caption {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--accent-gold);
+  margin-bottom: 16px;
+}
+
 .best-line span {
   color: var(--accent-gold);
   font-weight: 800;

@@ -169,6 +169,15 @@
           </div>
         </div>
 
+        <div class="level-select" role="group" aria-label="Select Level">
+          <button class="lvl-btn active" type="button" data-level="0">1</button>
+          <button class="lvl-btn" type="button" data-level="1">2</button>
+          <button class="lvl-btn" type="button" data-level="2">3</button>
+          <button class="lvl-btn" type="button" data-level="3">4</button>
+          <button class="lvl-btn" type="button" data-level="4">5</button>
+        </div>
+        <div id="startLevelName" class="level-caption">LEVEL 1 · CALM INLET</div>
+
         <button id="startBtn" class="primary-btn" type="button">Start Game</button>
         <div class="best-line">Best Score: <span id="startBest">0</span></div>
       </div>
@@ -214,7 +223,10 @@
           </div>
         </div>
 
-        <button id="retryBtn" class="primary-btn" type="button">Play Again</button>
+        <div class="btn-row">
+          <button id="nextLevelBtn" class="primary-btn hidden" type="button">Next Level</button>
+          <button id="retryBtn" class="primary-btn" type="button">Play Again</button>
+        </div>
       </div>
     </div>
 
