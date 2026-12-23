@@ -188,6 +188,61 @@ body {
   line-height: 1.15;
 }
 
+.center-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.timer-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: rgba(111, 227, 255, 0.14);
+  border: 1px solid rgba(111, 227, 255, 0.36);
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.timer-label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--text-dim);
+}
+
+.timer-value {
+  font-size: 16px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-ice);
+}
+
+.timer-pill.warn {
+  background: rgba(245, 193, 93, 0.18);
+  border-color: rgba(245, 193, 93, 0.65);
+}
+
+.timer-pill.warn .timer-value {
+  color: var(--accent-gold);
+}
+
+.timer-pill.crit {
+  background: rgba(255, 79, 94, 0.22);
+  border-color: rgba(255, 79, 94, 0.85);
+  animation: pulseText 0.6s infinite alternate;
+}
+
+.timer-pill.crit .timer-value {
+  color: #ff7a86;
+}
+
+.eyebrow.success {
+  color: var(--accent-green);
+}
+
 .integrity-card {
   min-width: 124px;
   display: flex;

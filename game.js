@@ -31,6 +31,8 @@
   const outputBar = document.getElementById('outputBar');
   const phaseBadge = document.getElementById('phaseBadge');
   const hudScore = document.getElementById('hudScore');
+  const hudCountdown = document.getElementById('hudCountdown');
+  const timerPill = document.getElementById('timerPill');
   const hudTime = document.getElementById('hudTime');
   const integrityPips = Array.from(document.querySelectorAll('#integrityPips .pip'));
 
@@ -75,6 +77,7 @@
   const PURGE_DURATION = 1.6;
   const PURGE_COOLDOWN = 9.0;
   const PHASE_DURATION = 22;
+  const SHIFT_DURATION = 120; // 2:00 countdown shift timer
 
   // ---------------------------------------------------------------------------
   // Procedural Web Audio Engine
@@ -318,6 +321,8 @@
     mode: 'title', // 'title' | 'playing' | 'paused' | 'gameover'
     time: 0,
     elapsed: 0,
+    timeLeft: SHIFT_DURATION,
+    pressureEscalation: 0,
     score: 0,
     best: parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0,
     pressure: 50,
@@ -504,6 +509,8 @@
   // ---------------------------------------------------------------------------
   function resetGame() {
     state.elapsed = 0;
+    state.timeLeft = SHIFT_DURATION;
+    state.pressureEscalation = 0;
     state.score = 0;
     state.pressure = 50;
     state.pressureVel = 0;
@@ -599,11 +606,19 @@
   function endGame(reason) {
     state.mode = 'gameover';
     audio.updateAmbient(0, false, false);
-    audio.playDamage();
+    if (reason === 'complete') {
+      audio.playBalance();
+    } else {
+      audio.playDamage();
+    }
     hud.classList.add('hidden');
     controls.classList.add('hidden');
     pauseOverlay.classList.add('hidden');
     gameOverOverlay.classList.remove('hidden');
+
+    if (reason === 'complete') {
+      state.score += state.integrity * 500;
+    }
 
     const roundedScore = Math.floor(state.score);
     if (roundedScore > state.best) {
@@ -611,12 +626,22 @@
       localStorage.setItem(BEST_KEY, String(state.best));
     }
 
-    if (reason === 'high') {
+    if (reason === 'complete') {
+      failTag.textContent = 'SHIFT COMPLETE';
+      failTag.classList.remove('danger');
+      failTag.classList.add('success');
+      failTitle.textContent = 'Fjord Stabilized';
+      failDesc.textContent = `Countdown reached 00:00 with ${state.integrity} integrity remaining (+${state.integrity * 500} bonus).`;
+    } else if (reason === 'high') {
       failTag.textContent = 'DAM BREACH';
+      failTag.classList.remove('success');
+      failTag.classList.add('danger');
       failTitle.textContent = 'Over-Pressure Failure';
       failDesc.textContent = 'The glacial reservoir exceeded structural containment.';
     } else {
       failTag.textContent = 'GRID COLLAPSE';
+      failTag.classList.remove('success');
+      failTag.classList.add('danger');
       failTitle.textContent = 'Turbine Dry-Out';
       failDesc.textContent = 'Reservoir pressure dropped too low to drive the fjord turbines.';
     }
@@ -924,6 +949,14 @@
     }
 
     state.elapsed += dt;
+    state.timeLeft = Math.max(0, state.timeLeft - dt);
+    state.pressureEscalation = Math.min(1, state.elapsed / SHIFT_DURATION);
+
+    // Countdown shift complete!
+    if (state.timeLeft <= 0) {
+      endGame('complete');
+      return;
+    }
 
     // Toast fade
     if (state.toastTimer > 0) {
@@ -954,9 +987,9 @@
     }
     const phase = PHASES[state.phaseIndex];
 
-    // Smoothly shift inflow inside phase band
+    // Smoothly shift inflow inside phase band and ramp upward as countdown progresses
     const waveMod = Math.sin(state.elapsed * 0.45) * 0.5 + 0.5;
-    const rampBonus = Math.min(10, state.elapsed * 0.045);
+    const rampBonus = Math.min(10, state.elapsed * 0.045) + state.pressureEscalation * 8.5 + (state.channelBlockage / 100) * 4.5;
     const desiredInflow = phase.minInflow + (phase.maxInflow - phase.minInflow) * waveMod + rampBonus;
     state.inflow += (desiredInflow - state.inflow) * Math.min(1, dt * 1.4);
 
@@ -1263,6 +1296,13 @@
     phaseBadge.textContent = PHASES[state.phaseIndex].name;
     hudScore.textContent = Math.floor(state.score).toLocaleString();
     hudTime.textContent = formatTime(state.elapsed);
+    if (hudCountdown) {
+      hudCountdown.textContent = formatTime(state.timeLeft);
+    }
+    if (timerPill) {
+      timerPill.classList.toggle('warn', state.timeLeft <= 30 && state.timeLeft > 15);
+      timerPill.classList.toggle('crit', state.timeLeft <= 15);
+    }
 
     integrityPips.forEach((pip, i) => {
       pip.classList.toggle('active', i < state.integrity);
@@ -2090,6 +2130,14 @@
           }
         }
       });
+
+      // Gradually increase each rig's simulated pressure as the countdown escalates
+      if (state.mode === 'playing') {
+        const rigFactor = 0.85 + r.id * 0.16;
+        const blockageBoost = (state.channelBlockage / 100) * 0.65;
+        const climbRate = (0.75 + state.pressureEscalation * 1.45 + blockageBoost) * rigFactor;
+        r.targetPressure = Math.min(100, r.targetPressure + climbRate * dt);
+      }
 
       // Smoothly move each rig's simulated pressure toward its target
       r.pressure += (r.targetPressure - r.pressure) * Math.min(1, dt * 6);
