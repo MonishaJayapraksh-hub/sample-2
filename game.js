@@ -342,6 +342,10 @@
     ],
     shockwaves: [],
     wakes: [],
+    icebergs: [
+      { id: 0, xNorm: 0.39, vx: 0.024, halfW: 24, height: 42, bobOffset: 0.8, blocking: false, blockCooldown: 0 },
+      { id: 1, xNorm: 0.61, vx: -0.020, halfW: 28, height: 48, bobOffset: 3.1, blocking: false, blockCooldown: 0 },
+    ],
     iceFloes: [],
     spray: [],
     weather: [],
@@ -514,7 +518,12 @@
     state.manifoldLinks.forEach((link) => {
       link.flow = 0;
       link.pulse = 0;
+      link.blocked = false;
     });
+    state.icebergs = [
+      { id: 0, xNorm: 0.39, vx: 0.024, halfW: 24, height: 42, bobOffset: 0.8, blocking: false, blockCooldown: 0 },
+      { id: 1, xNorm: 0.61, vx: -0.020, halfW: 28, height: 48, bobOffset: 3.1, blocking: false, blockCooldown: 0 },
+    ];
 
     syncHUD();
   }
@@ -863,6 +872,7 @@
     if (state.mode !== 'playing') {
       updateWeather(dt, PHASES[0]);
       emitWaterfallSpray(dt, 0.35);
+      updateIcebergs(dt);
       updateRigsAmbient(dt);
       updateParticles(dt);
       return;
@@ -886,6 +896,7 @@
     if (state.keys.KeyD) setGateTarget(2, state.gates[2].target - keyRate * dt);
 
     // Arrow key navigation for the selected floating glacier-floe rig
+    updateIcebergs(dt);
     updateRigs(dt);
 
     // Phase progression
@@ -1278,6 +1289,7 @@
     drawNarrowChannelWater(L);
     drawReservoir(L);
     drawGlacierFloeRigs(L);
+    drawIcebergs(L);
     drawIceFloes();
     drawDamStructure(L);
     drawGatesAndWaterfalls(L);
@@ -1716,6 +1728,21 @@
     ctx.stroke();
   }
 
+  function updateIcebergs(dt) {
+    state.icebergs.forEach((berg) => {
+      berg.xNorm += berg.vx * dt;
+      if (berg.xNorm < 0.21) {
+        berg.xNorm = 0.21;
+        berg.vx = Math.abs(berg.vx);
+      } else if (berg.xNorm > 0.79) {
+        berg.xNorm = 0.79;
+        berg.vx = -Math.abs(berg.vx);
+      }
+      if (berg.blockCooldown > 0) berg.blockCooldown = Math.max(0, berg.blockCooldown - dt);
+      berg.blocking = false;
+    });
+  }
+
   function updateRigsAmbient(dt) {
     const L = getLayout();
     state.rigs.forEach((rig) => {
@@ -1784,6 +1811,41 @@
         r.vx *= Math.pow(0.04, dt);
         r.tilt *= Math.pow(0.15, dt);
       }
+
+      // Collision detection against drifting icebergs (solid route blocks)
+      const rigHalfW = 36;
+      state.icebergs.forEach((berg) => {
+        const rigX = width * r.xNorm;
+        const bergX = width * berg.xNorm;
+        const minSep = rigHalfW + berg.halfW;
+        const dx = rigX - bergX;
+        if (Math.abs(dx) < minSep) {
+          const pushDir = dx === 0 ? (r.vx >= 0 ? -1 : 1) : Math.sign(dx);
+          const clampedX = bergX + pushDir * minSep;
+          r.xNorm = Math.max(0.18, Math.min(0.82, clampedX / width));
+          r.vx = -r.vx * 0.25 + pushDir * 0.02;
+          berg.blocking = true;
+
+          if (berg.blockCooldown <= 0 && state.mode === 'playing') {
+            berg.blockCooldown = 1.1;
+            state.shake = Math.max(state.shake, 3.5);
+            audio.playClick(0.55);
+            addFloatText(bergX, L.waterLevelY - berg.height - 14, 'ROUTE BLOCKED', '#ff9c42');
+            for (let s = 0; s < 6; s++) {
+              state.spray.push({
+                x: bergX + pushDir * berg.halfW,
+                y: L.waterLevelY - 4,
+                vx: pushDir * (28 + Math.random() * 65),
+                vy: -(32 + Math.random() * 55),
+                size: 2.5 + Math.random() * 2.5,
+                life: 0.35 + Math.random() * 0.25,
+                maxLife: 0.6,
+                color: '#d8f6ff',
+              });
+            }
+          }
+        }
+      });
 
       // Smoothly move each rig's simulated pressure toward its target
       r.pressure += (r.targetPressure - r.pressure) * Math.min(1, dt * 6);
@@ -1864,14 +1926,30 @@
       const ra = state.rigs[link.a];
       const rb = state.rigs[link.b];
       if (!ra || !rb) return;
+
+      // Check if a drifting iceberg sits between the two connected rigs (blocking the route!)
+      const minX = Math.min(ra.xNorm, rb.xNorm);
+      const maxX = Math.max(ra.xNorm, rb.xNorm);
+      const isBlocked = state.icebergs.some((b) => {
+        const halfNorm = b.halfW / Math.max(1, width);
+        return b.xNorm + halfNorm > minX + 0.02 && b.xNorm - halfNorm < maxX - 0.02 && b.xNorm > minX && b.xNorm < maxX;
+      });
+      link.blocked = isBlocked;
+      if (isBlocked) {
+        state.icebergs.forEach((b) => {
+          if (b.xNorm > minX && b.xNorm < maxX) b.blocking = true;
+        });
+      }
+
       const diff = ra.pressure - rb.pressure;
-      const transfer = diff * eqRate * dt;
+      const effectiveRate = isBlocked ? eqRate * 0.15 : eqRate;
+      const transfer = diff * effectiveRate * dt;
       ra.targetPressure = Math.max(0, Math.min(100, ra.targetPressure - transfer));
       rb.targetPressure = Math.max(0, Math.min(100, rb.targetPressure + transfer));
 
       // Blend live visual flow with recent impulse pulses
       link.pulse = Math.max(0, link.pulse - dt * 1.4);
-      const steadyFlow = Math.max(-1, Math.min(1, diff / 22));
+      const steadyFlow = Math.max(-1, Math.min(1, diff / 22)) * (isBlocked ? 0.2 : 1);
       link.flow += (steadyFlow - link.flow) * Math.min(1, dt * (link.pulse > 0.1 ? 1.2 : 4.5));
     });
 
@@ -2070,7 +2148,9 @@
       const diff = ra.pressure - rb.pressure;
       const isEqualized = Math.abs(diff) <= 5;
       const isHigh = Math.max(ra.pressure, rb.pressure) >= 82;
-      const coreColor = isEqualized
+      const coreColor = link.blocked
+        ? '#ff9c42'
+        : isEqualized
         ? '#58e19b'
         : isHigh
         ? '#ff9c42'
@@ -2142,7 +2222,7 @@
       ctx.font = '800 9px "Inter", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const arrow = isEqualized ? '=' : link.flow >= 0 ? (leftToRight ? '▸' : '◂') : (leftToRight ? '◂' : '▸');
+      const arrow = link.blocked ? '✕' : isEqualized ? '=' : link.flow >= 0 ? (leftToRight ? '▸' : '◂') : (leftToRight ? '◂' : '▸');
       ctx.fillText(arrow, mid.x, mid.y + 0.5);
 
       ctx.restore();
@@ -2353,6 +2433,115 @@
         ctx.fillText(`${rp}%`, rx, btnY + 0.5);
         ctx.restore();
       }
+    });
+  }
+
+  function drawIcebergs(L) {
+    const waveAmp = 2.2 + (state.pressure / 100) * 5.8 + (state.purgeTimer > 0 ? 4 : 0);
+
+    state.icebergs.forEach((berg) => {
+      const bx = width * berg.xNorm;
+      const waterY =
+        L.waterLevelY +
+        Math.sin(bx * 0.025 + state.time * 2.6) * waveAmp +
+        Math.cos(bx * 0.052 - state.time * 1.9) * (waveAmp * 0.45);
+      const bobY = waterY + Math.sin(state.time * 1.5 + berg.bobOffset) * 3.0;
+      const hw = berg.halfW;
+      const h = berg.height;
+
+      ctx.save();
+      ctx.translate(bx, bobY);
+
+      // Submerged glacial blue keel silhouette
+      ctx.fillStyle = 'rgba(42, 140, 178, 0.52)';
+      ctx.beginPath();
+      ctx.moveTo(-hw * 0.92, 2);
+      ctx.lineTo(-hw * 0.65, 16);
+      ctx.lineTo(0, 22);
+      ctx.lineTo(hw * 0.7, 15);
+      ctx.lineTo(hw * 0.95, 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Main towering multi-faceted iceberg body (shaded left face)
+      const shadeGrad = ctx.createLinearGradient(-hw, -h, hw, 4);
+      shadeGrad.addColorStop(0, '#c8f0ff');
+      shadeGrad.addColorStop(0.55, '#68b8d6');
+      shadeGrad.addColorStop(1, '#2f7ea1');
+      ctx.fillStyle = shadeGrad;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 3);
+      ctx.lineTo(-hw * 0.72, -h * 0.52);
+      ctx.lineTo(-hw * 0.25, -h * 0.88);
+      ctx.lineTo(hw * 0.14, -h);
+      ctx.lineTo(hw * 0.62, -h * 0.58);
+      ctx.lineTo(hw, 3);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bright sunlit snow/ice facet (right peak slope)
+      ctx.fillStyle = 'rgba(238, 252, 255, 0.82)';
+      ctx.beginPath();
+      ctx.moveTo(hw * 0.14, -h);
+      ctx.lineTo(hw * 0.62, -h * 0.58);
+      ctx.lineTo(hw * 0.82, 2);
+      ctx.lineTo(hw * 0.08, 2);
+      ctx.lineTo(-hw * 0.06, -h * 0.45);
+      ctx.closePath();
+      ctx.fill();
+
+      // Secondary crystalline ridge facet
+      ctx.fillStyle = 'rgba(182, 236, 252, 0.5)';
+      ctx.beginPath();
+      ctx.moveTo(-hw * 0.25, -h * 0.88);
+      ctx.lineTo(-hw * 0.06, -h * 0.45);
+      ctx.lineTo(-hw * 0.52, 2);
+      ctx.lineTo(-hw * 0.72, -h * 0.52);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp outline (pulses amber/red when blocking a rig or manifold route!)
+      const pulse = 0.6 + 0.4 * Math.sin(state.time * 8);
+      ctx.strokeStyle = berg.blocking ? `rgba(255, 156, 66, ${pulse})` : 'rgba(214, 246, 255, 0.75)';
+      ctx.lineWidth = berg.blocking ? 2.6 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-hw, 3);
+      ctx.lineTo(-hw * 0.72, -h * 0.52);
+      ctx.lineTo(-hw * 0.25, -h * 0.88);
+      ctx.lineTo(hw * 0.14, -h);
+      ctx.lineTo(hw * 0.62, -h * 0.58);
+      ctx.lineTo(hw, 3);
+      ctx.stroke();
+
+      // Lapping foam collar along iceberg waterline
+      ctx.strokeStyle = 'rgba(232, 250, 255, 0.78)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-hw - 4, 3);
+      ctx.lineTo(-hw * 0.2, 5 + Math.sin(state.time * 3.5 + berg.id) * 1.4);
+      ctx.lineTo(hw * 0.4, 4 - Math.cos(state.time * 3.2 + berg.id) * 1.4);
+      ctx.lineTo(hw + 4, 3);
+      ctx.stroke();
+
+      // Blocked-route warning badge hovering above obstructing iceberg
+      if (berg.blocking) {
+        const badgeY = -h - 14;
+        ctx.fillStyle = 'rgba(26, 14, 8, 0.9)';
+        ctx.strokeStyle = '#ff9c42';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(-26, badgeY - 8, 52, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffb566';
+        ctx.font = '800 8px "Inter", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('BLOCKED', 0, badgeY + 0.5);
+      }
+
+      ctx.restore();
     });
   }
 
